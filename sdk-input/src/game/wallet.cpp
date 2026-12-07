@@ -10,6 +10,8 @@ namespace {
 
 constexpr uint32_t money_item_hash = 0x7C407083;
 constexpr uint32_t cash_currency_hash = 0x96F2DE61;
+constexpr uint32_t bank_currency_hash = 0x545AA73A;
+constexpr uint32_t bank_alt_currency_hash = 0x3CC9BCDC;
 constexpr uint32_t stash_currency_hash = 0xA1768710;
 constexpr uintptr_t item_quantity_offset = 0x18;
 constexpr uintptr_t item_definition_offset = 0x38;
@@ -177,8 +179,11 @@ victory_game_result VICTORY_MOD_CALL api_wallet(victory_wallet* out) {
     return VICTORY_GAME_OK;
 }
 
-victory_game_result add_currency_balance(uint32_t currency_hash, bool is_bank, int64_t amount,
+enum class wallet_target { cash, bank, stash };
+
+victory_game_result add_currency_balance(uint32_t currency_hash, wallet_target kind, int64_t amount,
     int64_t* before_out, int64_t* after_out) {
+    const char* name = kind == wallet_target::bank ? "bank" : (kind == wallet_target::stash ? "stash" : "cash");
     if (amount <= 0) {
         return VICTORY_GAME_INVALID_ARGUMENT;
     }
@@ -194,7 +199,7 @@ victory_game_result add_currency_balance(uint32_t currency_hash, bool is_bank, i
     scan.lookup = title_function<item_lookup_fn>(item_lookup_rva);
     const int result = guarded_collect_money(ped, currency_hash, &scan);
     if (result == 3) {
-        return wallet_faulted(is_bank ? "the bank item scan" : "the cash item scan");
+        return wallet_faulted(kind == wallet_target::cash ? "the cash item scan" : "the bank/stash item scan");
     }
     if (result != 0) {
         return VICTORY_GAME_NOT_READY;
@@ -210,7 +215,7 @@ victory_game_result add_currency_balance(uint32_t currency_hash, bool is_bank, i
     if (!read(item + item_definition_offset, &definition) || !definition ||
         !read(definition + definition_hash_offset, &type_hash) || type_hash != money_item_hash ||
         !read(item + item_quantity_offset, &before) || !plausible_balance(before)) {
-        warn("add %s blocked: money item failed validation (type %08X)", is_bank ? "bank" : "cash", type_hash);
+        warn("add %s blocked: money item failed validation (type %08X)", name, type_hash);
         return VICTORY_GAME_FAILED;
     }
 
@@ -229,7 +234,7 @@ victory_game_result add_currency_balance(uint32_t currency_hash, bool is_bank, i
     }
 
     int64_t game_cash = -1;
-    int64_t game_bank = 0;
+    int64_t game_bank = -1;
     int64_t game_stash = -1;
     int64_t game_total = 0;
     bool hud_posted = false;
@@ -237,24 +242,33 @@ victory_game_result add_currency_balance(uint32_t currency_hash, bool is_bank, i
         guarded_balance(local_stash_rva, &game_stash) && guarded_balance(local_total_rva, &game_total)) {
         hud_posted = guarded_wallet_hud_update(game_total, game_cash, game_stash, game_bank);
     }
-    const int64_t observed = is_bank ? game_stash : game_cash;
+    const int64_t observed = kind == wallet_target::bank ? game_bank
+                           : (kind == wallet_target::stash ? game_stash : game_cash);
     log("add %s: %u item(s), quantity %lld -> %lld, title cash=%lld bank=%lld stash=%lld total=%lld, HUD update %s",
-        is_bank ? "bank" : "cash", scan.count, static_cast<long long>(before), static_cast<long long>(after),
+        name, scan.count, static_cast<long long>(before), static_cast<long long>(after),
         static_cast<long long>(game_cash), static_cast<long long>(game_bank), static_cast<long long>(game_stash),
         static_cast<long long>(game_total), hud_posted ? "posted" : "FAILED");
     if (observed >= 0 && observed != after && scan.count == 1) {
-        warn("add %s: the title reports %lld, not %lld", is_bank ? "bank" : "cash",
+        warn("add %s: the title reports %lld, not %lld", name,
             static_cast<long long>(observed), static_cast<long long>(after));
     }
     return VICTORY_GAME_OK;
 }
 
 victory_game_result VICTORY_MOD_CALL api_add_cash(int64_t amount, int64_t* before_out, int64_t* after_out) {
-    return add_currency_balance(cash_currency_hash, false, amount, before_out, after_out);
+    return add_currency_balance(cash_currency_hash, wallet_target::cash, amount, before_out, after_out);
 }
 
 victory_game_result VICTORY_MOD_CALL api_add_bank(int64_t amount, int64_t* before_out, int64_t* after_out) {
-    return add_currency_balance(stash_currency_hash, true, amount, before_out, after_out);
+    const victory_game_result primary = add_currency_balance(bank_currency_hash, wallet_target::bank, amount, before_out, after_out);
+    if (primary == VICTORY_GAME_NO_CASH_ITEM) {
+        return add_currency_balance(bank_alt_currency_hash, wallet_target::bank, amount, before_out, after_out);
+    }
+    return primary;
+}
+
+victory_game_result VICTORY_MOD_CALL api_add_stash(int64_t amount, int64_t* before_out, int64_t* after_out) {
+    return add_currency_balance(stash_currency_hash, wallet_target::stash, amount, before_out, after_out);
 }
 
 } // namespace game

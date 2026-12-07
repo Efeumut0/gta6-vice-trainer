@@ -46,6 +46,7 @@ int world_hour = 12;
 bool world_hour_read = false;
 int money_amount = 10000;
 int bank_amount = 10000;
+int stash_amount = 10000;
 uint32_t selected_weapon = 0;
 
 // What the two lines under the title show, refreshed twice a second while the menu is open.
@@ -539,6 +540,62 @@ void VICTORY_MOD_CALL bank_value(void*, char* out, size_t size) {
     }
     char money[48];
     format_money(money, sizeof(money), bank_amount);
+    local_format(out, size, "<  %s  >", money);
+}
+
+void VICTORY_MOD_CALL stash_activate(void*) {
+    if (!VICTORY_GAME_API_HAS(game, add_stash) || !game->add_stash) {
+        set_status(VICTORY_MENU_BAD, "Depoya para eklemek için gta6-mod-sdk.dll dosyasını güncelle");
+        return;
+    }
+    int64_t before = 0;
+    int64_t after = 0;
+    switch (game->add_stash(stash_amount, &before, &after)) {
+    case VICTORY_GAME_OK: {
+        char before_text[48];
+        char after_text[48];
+        format_money(before_text, sizeof(before_text), before);
+        format_money(after_text, sizeof(after_text), after);
+        set_status(VICTORY_MENU_GOOD, "Depo %s -> %s (ekrandaki tutar sonraki işlemde güncellenir)", before_text,
+            after_text);
+        break;
+    }
+    case VICTORY_GAME_UNAVAILABLE:
+        set_status(VICTORY_MENU_BAD, "Cüzdan bu oyun sürümünde kullanılamıyor (6AF783D4)");
+        break;
+    case VICTORY_GAME_NO_PLAYER:
+        set_status(VICTORY_MENU_BAD, "Para eklemek için hikâye moduna gir");
+        break;
+    case VICTORY_GAME_NOT_READY:
+        set_status(VICTORY_MENU_BAD, "Envanter henüz hazır değil. Biraz sonra tekrar dene");
+        break;
+    case VICTORY_GAME_NO_CASH_ITEM:
+        set_status(VICTORY_MENU_BAD, "Depoda para öğesi bulunamadı");
+        break;
+    case VICTORY_GAME_AT_LIMIT:
+        set_status(VICTORY_MENU_INFO, "Depo bakiyesi zaten üst sınırda");
+        break;
+    case VICTORY_GAME_FAULT:
+        set_status(VICTORY_MENU_BAD, "Depo hatası. Ayrıntılar gta6-mod-sdk.log dosyasında");
+        break;
+    default:
+        set_status(VICTORY_MENU_BAD, "Depo bakiyesi değiştirilemedi. Ayrıntılar gta6-mod-sdk.log dosyasında");
+        break;
+    }
+    refresh_info();
+}
+
+void VICTORY_MOD_CALL stash_adjust(void*, int direction, int large, int) {
+    const int step = large ? money_step_large : money_step_small;
+    stash_amount = std::clamp(stash_amount + direction * step, money_step_small, money_amount_max);
+}
+
+void VICTORY_MOD_CALL stash_value(void*, char* out, size_t size) {
+    if (locked(VICTORY_GAME_FEATURE_WALLET, out, size)) {
+        return;
+    }
+    char money[48];
+    format_money(money, sizeof(money), stash_amount);
     local_format(out, size, "<  %s  >", money);
 }
 
@@ -1040,6 +1097,8 @@ constexpr row rows[] = {
         money_adjust, money_value, nullptr, nullptr},
     {"Bankaya para ekle", "Seçtiğin tutarı banka hesabına ekler.", bank_activate,
         bank_adjust, bank_value, nullptr, nullptr},
+    {"Depoya para ekle", "Seçtiğin tutarı ev içi depoya (stash) ekler.", stash_activate,
+        stash_adjust, stash_value, nullptr, nullptr},
     {"Silah ver", "Seçtiğin silahı verir. Shift ile listede onar onar ilerlersin.", weapon_activate,
         weapon_adjust, weapon_value, nullptr, nullptr},
     {"Eşya ver", "Seçili eşyadan bir adet envantere eklemeyi dener.", supply_activate, supply_adjust, supply_value, nullptr, nullptr},
@@ -1056,7 +1115,7 @@ int current_page = extras::Home;
 constexpr const char* page_names[] = {"Ana menü", "Hareket", "Araç", "Oyuncu", "Dünya", "Ayarlar"};
 constexpr const char* home_binding_ids[]={
     "action.heal","action.restore_stamina","action.refill_focus","action.focus_lock","action.stamina_lock",
-    "action.waypoint","action.god","action.ammo","action.jam","action.wanted_mode","action.money","action.bank",
+    "action.waypoint","action.god","action.ammo","action.jam","action.wanted_mode","action.money","action.bank","action.stash",
     "action.give_weapon","action.give_item","action.spawn_vehicle","action.save_position",
     "action.load_position","action.undo_teleport","action.skyfall","action.set_time",
 };
