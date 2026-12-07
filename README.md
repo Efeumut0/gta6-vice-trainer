@@ -4,13 +4,7 @@ An in-game trainer for GTA VI with a Turkish menu and keyboard and mouse control
 
 ## Compatibility
 
-Trainer version **0.13.0** targets the Windows x64 launcher setups running Xbox Scarlett game build **1.0.2.1** (1794606036).
-
-| Launcher | Local gameplay test |
-|---|---|
-| LARP | Works on the latest LARP release tested, including the extra actions. |
-| Darner | Works on the latest Darner build installed on the test PC. |
-| JustCity | Works on the latest JustCity build installed on the test PC. |
+The trainer targets Windows x64 installations using LARP, Darner, or JustCity. Check the [release notes](https://github.com/Efeumut0/gta6-vice-trainer/releases/latest) for supported game builds and launcher test results.
 
 ## Installation
 
@@ -40,7 +34,7 @@ Run `powershell -NoProfile -File .\Update.ps1` from the extracted package to che
 
 ## Build from source
 
-On Windows, run `pwsh -File scripts/build.ps1` with Visual Studio 2022, CMake and Git installed. To create the Windows ZIP and manifest locally, run `python scripts/package.py v0.13.0`. See [BUILDING.txt](BUILDING.txt) for requirements.
+On Windows, run `pwsh -File scripts/build.ps1` with Visual Studio 2022, CMake and Git installed. See [BUILDING.txt](BUILDING.txt) for requirements.
 
 ## Credits
 
