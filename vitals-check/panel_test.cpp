@@ -149,6 +149,14 @@ static void preferences_interactions() {
     };
     if(!displayed("Downloading update") || !displayed("Update downloaded") || !displayed("Trainer menu  |  v0.14.1 → v0.14.2"))
         std::exit(36);
+    update_text.clear();
+    menu::notices.clear();
+    menu::show_update(*update_feed::parse("available|0.14.2|0.14.3"),false);
+    capture_updates=true;
+    tick();
+    capture_updates=false;
+    if(!displayed("Update available · v0.14.3") || !displayed("Trainer menu  |  Installed v0.14.2") ||
+       displayed("v0.14.1 → v0.14.2") || displayed("v0.14.2 → v0.14.3")) std::exit(37);
     menu::remove_owner(owner);
     const auto path=menu_preferences::file();
     std::filesystem::remove(path);

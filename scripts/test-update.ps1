@@ -10,6 +10,9 @@ $global:ViceTrainerUpdateTestState = @{ running=$false; waited=$false; status=''
 function Invoke-WebRequest {
     param([switch]$UseBasicParsing,[int]$TimeoutSec,[uri]$Uri,[string]$OutFile)
     $name = [IO.Path]::GetFileName($Uri.LocalPath)
+    if ($name.EndsWith('.zip') -and $global:ViceTrainerUpdateTestState.noDownload) {
+        throw 'The current version tried to download its ZIP'
+    }
     Copy-Item -LiteralPath (Join-Path $release $name) -Destination $OutFile
     if ($tamper -and $name -eq 'manifest.json') { Add-Content -LiteralPath $OutFile -Value ' ' }
 }
@@ -83,7 +86,11 @@ try {
         }
     }
     if (-not (Get-ChildItem -LiteralPath $backup -Recurse -Filter 'restore.json')) { throw 'Backup manifest missing' }
-    Write-Output 'Updater passed signature, progress events, version history, three-target migration and backup checks.'
+    $currentStatus = Join-Path $fixture 'current.txt'
+    $global:ViceTrainerUpdateTestState.noDownload = $true
+    & $update -Mode Install -WaitForExit -HostProcessId 4242 -LarpMods $roots[2] -InstalledVersion $version -StatusPath $currentStatus
+    if ((Get-Content -LiteralPath $currentStatus) -ne "current|$version|$version") { throw 'Current version status is incorrect' }
+    Write-Output 'Updater passed signature, progress, running-game wait, current-version, history, migration and backup checks.'
 } finally {
     Remove-Variable -Scope Global ViceTrainerUpdateTestState
     $env:LOCALAPPDATA = $previousAppData

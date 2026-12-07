@@ -28,6 +28,7 @@
 {"Boşluk","Space"},
 {"Hazır","Ready"},
 {"Mod menüsü","Trainer menu"},
+{"Kurulu","Installed"},
 {"Güncellemeyi indir","Download update"},
 {"Yeni sürüm varsa indirir. Kurulum oyun kapandıktan sonra yapılır.","Download a new version when available. Installation starts after the game closes."},
 {"Güncelleme kuruldu","Update installed"},

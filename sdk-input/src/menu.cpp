@@ -85,6 +85,7 @@ std::string capture_binding;
 bool capture_armed=false;
 std::string installed_version;
 std::string installed_transition;
+bool update_pending=false;
 void (*request_update)()=nullptr;
 
 struct Translation { std::string_view turkish; const char* english; };
@@ -623,16 +624,22 @@ void configure_updates(const char* version,void (*request)()) {
 
 void show_update(const update_feed::Event& event,bool manual) {
     const std::string route="v"+event.from+" → v"+event.to;
+    const std::string target=" · v"+event.to;
     if(event.phase=="installed" && event.from!=event.to && event.to==installed_version) {
+        update_pending=false;
         installed_transition=route;
         notify(VICTORY_MENU_GOOD,(std::string(translate("Güncelleme kuruldu"))+" · "+route).c_str());
     } else if(event.phase=="available") {
-        notify(VICTORY_MENU_INFO,(std::string(translate("Yeni sürüm var"))+" · "+route).c_str());
+        update_pending=true;
+        notify(VICTORY_MENU_INFO,(std::string(translate("Yeni sürüm var"))+target).c_str());
     } else if(event.phase=="downloading") {
-        notify(VICTORY_MENU_INFO,(std::string(translate("Güncelleme indiriliyor"))+" · "+route).c_str());
+        update_pending=true;
+        notify(VICTORY_MENU_INFO,(std::string(translate("Güncelleme indiriliyor"))+target).c_str());
     } else if(event.phase=="downloaded") {
-        notify(VICTORY_MENU_GOOD,(std::string(translate("Güncelleme indirildi. Oyun kapanınca kurulacak"))+" · "+route).c_str());
+        update_pending=true;
+        notify(VICTORY_MENU_GOOD,(std::string(translate("Güncelleme indirildi. Oyun kapanınca kurulacak"))+target).c_str());
     } else if(event.phase=="current" && manual) {
+        update_pending=false;
         notify(VICTORY_MENU_GOOD,(std::string(translate("Trainer güncel"))+" · v"+event.from).c_str());
     } else if(event.phase=="failed") {
         notify(VICTORY_MENU_BAD,translate("Güncelleme tamamlanamadı"));
@@ -686,8 +693,8 @@ void frame(const victory_mod_frame* frame) {
     }
     if (!open) {
         auto shortcut=key_name(preferences.key(Toggle))+"  "+translate("Mod menüsü");
-        if(!installed_transition.empty()) shortcut+="  |  "+installed_transition;
-        else if(!installed_version.empty()) shortcut+="  |  v"+installed_version;
+        if(!update_pending && !installed_transition.empty()) shortcut+="  |  "+installed_transition;
+        else if(!installed_version.empty()) shortcut+="  |  "+std::string(translate("Kurulu"))+" v"+installed_version;
         draw_text(frame, 24.0f, static_cast<float>(frame->height) - 36.0f, 18.0f, 0xA7B0C0FF, shortcut.c_str());
         return;
     }

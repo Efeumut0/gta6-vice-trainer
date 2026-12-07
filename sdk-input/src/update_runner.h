@@ -28,7 +28,6 @@ class Runner {
     bool manual_=false;
     bool terminal_=false;
     bool history_read_=false;
-    bool requested_=false;
 
     static bool install_resource(HMODULE module,int id,const std::filesystem::path& path) {
         const auto resource=FindResourceW(module,MAKEINTRESOURCEW(id),MAKEINTRESOURCEW(10));
@@ -61,7 +60,7 @@ public:
         std::filesystem::create_directories(helpers,error);
         if(!error && install_resource(module,201,helpers/L"Update.ps1") &&
             install_resource(module,202,helpers/L"ReleasePublicKey.xml")) {
-            first_check_=GetTickCount64()+15000;
+            first_check_=GetTickCount64()+3000;
         } else {
             folder_.clear();
         }
@@ -70,10 +69,7 @@ public:
     void start(bool manual) {
         if(manual) first_check_=0;
         if(folder_.empty()) { if(manual) menu::show_update({"failed",{},{}},true); return; }
-        if(process_) {
-            if(manual && !manual_) requested_=true;
-            return;
-        }
+        if(process_) return;
         std::error_code error;
         const auto script=folder_ / L"updater" / L"Update.ps1";
         if(!std::filesystem::is_regular_file(script,error)) {
@@ -94,7 +90,7 @@ public:
         const std::wstring installed(version,version+sizeof(version)-1);
         auto args=quote(powershell)+L" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "+quote(script)+
             L" -InstalledVersion "+installed+L" -StatusPath "+quote(feed_);
-        if(manual) args+=L" -Mode Install -WaitForExit -HostProcessId "+pid+L" -LarpMods "+quote(folder_.parent_path());
+        args+=L" -Mode Install -WaitForExit -HostProcessId "+pid+L" -LarpMods "+quote(folder_.parent_path());
 
         STARTUPINFOW startup{};
         startup.cb=sizeof(startup);
@@ -140,10 +136,6 @@ public:
             process_=nullptr;
             if(manual_ && !terminal_) menu::show_update({"failed",{},{}},true);
             DeleteFileW(feed_.c_str());
-            if(requested_) {
-                requested_=false;
-                start(true);
-            }
         }
     }
 };
