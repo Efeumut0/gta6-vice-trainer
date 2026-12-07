@@ -694,8 +694,7 @@ void frame(const victory_mod_frame* frame) {
     }
     if (!open) {
         auto shortcut=key_name(preferences.key(Toggle))+"  "+translate("Mod menüsü");
-        if(!update_pending && !installed_transition.empty()) shortcut+="  |  "+installed_transition;
-        else if(!installed_version.empty()) shortcut+="  |  "+std::string(translate("Kurulu"))+" v"+installed_version;
+        if(!installed_version.empty()) shortcut+="  |  "+std::string(translate("Kurulu"))+" v"+installed_version;
         draw_text(frame, 24.0f, static_cast<float>(frame->height) - 36.0f, 18.0f, 0xA7B0C0FF, shortcut.c_str());
         return;
     }

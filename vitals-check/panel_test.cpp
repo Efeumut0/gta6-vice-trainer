@@ -147,7 +147,9 @@ static void preferences_interactions() {
     const auto displayed=[](std::string_view fragment){
         return std::ranges::any_of(update_text,[fragment](const auto& line){return line.find(fragment)!=line.npos;});
     };
-    if(!displayed("Downloading update") || !displayed("Update downloaded") || !displayed("Trainer menu  |  v0.14.1 → v0.14.2"))
+    if(!displayed("Downloading update") || !displayed("Update downloaded") ||
+       !displayed("Update installed · v0.14.1 → v0.14.2") || !displayed("Trainer menu  |  Installed v0.14.2") ||
+       displayed("Trainer menu  |  v0.14.1 → v0.14.2"))
         std::exit(36);
     update_text.clear();
     menu::notices.clear();
