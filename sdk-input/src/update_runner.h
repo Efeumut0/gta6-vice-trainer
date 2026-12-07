@@ -19,6 +19,7 @@ inline std::string read_feed(const std::filesystem::path& path) {
 }
 
 class Runner {
+    static constexpr ULONGLONG check_interval_ms=10ULL*60ULL*1000ULL;
     std::filesystem::path folder_;
     std::filesystem::path feed_;
     HANDLE process_=nullptr;
@@ -86,7 +87,7 @@ public:
     }
 
     void start(bool manual) {
-        if(manual) first_check_=0;
+        if(manual) first_check_=GetTickCount64()+check_interval_ms;
         if(folder_.empty()) { if(manual) menu::show_update({"failed",{},{}},true); return; }
         if(process_) {
             if(manual && !last_event_.phase.empty()) {
@@ -159,8 +160,8 @@ public:
             }
         }
         if(first_check_ && now>=first_check_) {
-            first_check_=0;
-            start(false);
+            first_check_=now+check_interval_ms;
+            if(!process_) start(false);
         }
         if(!process_ || now<next_poll_) return;
         next_poll_=now+200;

@@ -78,7 +78,7 @@ int wmain(int argc,wchar_t** argv){
         std::snprintf(fallback,sizeof(fallback),"Silah %08X",type);
         catalogName=fallback;
         weapon.value(weapon.user,value,sizeof(value));
-        require(std::string(value)=="<  Adı bilinmeyen silah  (1/1)  >");
+        require(std::string(value)=="<  Adı bilinmeyen silah ("+std::string(fallback+6)+")  (1/1)  >");
     }
     catalogName="Shotgun";
     auto& cat=find("Kategori");
@@ -125,14 +125,14 @@ int wmain(int argc,wchar_t** argv){
     game.give_weapon_result=[](uint32_t*) { return VICTORY_GAME_OK; };
     game.weapon_equipped=[](uint32_t type) { require(type==0x25EAE03C); return 0; };
     query()->on_frame(&frame);
-    frame.delta_seconds=2.1f;
+    frame.delta_seconds=2.6f;
     query()->on_frame(&frame);
     require(message=="Yapışkan bomba: verme isteği işlendi, kuşanma doğrulanamadı");
     activate("Silah ver");
     require(message=="Yapışkan bomba veriliyor...");
     game.struct_size=sizeof(game);
     game.find_item=[](const char* name,uint32_t*) {
-        require(std::string(name)=="Adrenaline");
+        require(std::string(name)=="Adrenaline" || std::string(name)=="Adrenalin");
         return VICTORY_GAME_INVALID_ARGUMENT;
     };
     auto& supply=find("Eşya ver");
@@ -141,6 +141,7 @@ int wmain(int argc,wchar_t** argv){
     require(std::string(value)=="< Adrenalin >");
     game.give_weapon_result=[](uint32_t*) { return VICTORY_GAME_PENDING; };
     activate("Eşya ver");
+    query()->on_frame(&frame);
     query()->on_frame(&frame);
     require(message=="Adrenalin bu adla katalogda bulunamadı");
     static int teleports=0;

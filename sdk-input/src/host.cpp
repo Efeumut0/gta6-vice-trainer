@@ -1190,6 +1190,9 @@ void external_render(const ExternalSurface& surface, const RECT& bounds) {
                 command.string.c_str(), static_cast<int>(command.string.size()));
             continue;
         }
+        if (alpha == 0) {
+            continue;
+        }
         GdiFlush();
         const LONG left = std::clamp<LONG>(static_cast<LONG>(std::floor(command.x)), 0, surface.width);
         const LONG top = std::clamp<LONG>(static_cast<LONG>(std::floor(command.y)), 0, surface.height);
@@ -1198,11 +1201,16 @@ void external_render(const ExternalSurface& surface, const RECT& bounds) {
         for (LONG y = top; y < bottom; ++y) {
             uint32_t* row = surface.pixels + static_cast<size_t>(y) * surface.width;
             for (LONG x = left; x < right; ++x) {
-                const uint32_t under = row[x] == external_key_pixel ? 0 : row[x];
-                const uint32_t b = (blue * alpha + (under & 0xff) * (255 - alpha)) / 255;
-                const uint32_t g = (green * alpha + ((under >> 8) & 0xff) * (255 - alpha)) / 255;
-                const uint32_t r = (red * alpha + ((under >> 16) & 0xff) * (255 - alpha)) / 255;
-                uint32_t pixel = b | (g << 8) | (r << 16);
+                uint32_t pixel = 0;
+                if (row[x] == external_key_pixel) {
+                    pixel = blue | (green << 8) | (red << 16);
+                } else {
+                    const uint32_t under = row[x];
+                    const uint32_t b = (blue * alpha + (under & 0xff) * (255 - alpha)) / 255;
+                    const uint32_t g = (green * alpha + ((under >> 8) & 0xff) * (255 - alpha)) / 255;
+                    const uint32_t r = (red * alpha + ((under >> 16) & 0xff) * (255 - alpha)) / 255;
+                    pixel = b | (g << 8) | (r << 16);
+                }
                 if (pixel == external_key_pixel) {
                     pixel = 0; // black, not the key
                 }
@@ -1315,6 +1323,16 @@ void run_external_window() {
         }
 
         const bool interactive=active && menu::is_open();
+        const int transparency=interactive ? menu::transparency_percent() : 0;
+        const BYTE desired_alpha=(transparency > 0 && transparency < 100)
+            ? static_cast<BYTE>(std::clamp(255 - transparency * 230 / 100, 25, 255))
+            : 255;
+        static BYTE current_alpha = 255;
+        if (desired_alpha != current_alpha) {
+            current_alpha = desired_alpha;
+            SetLayeredWindowAttributes(window, external_key, current_alpha,
+                current_alpha == 255 ? LWA_COLORKEY : (LWA_COLORKEY | LWA_ALPHA));
+        }
         if(interactive!=interactive_overlay) {
             interactive_overlay=interactive;
             auto style=GetWindowLongPtrW(window,GWL_EXSTYLE);

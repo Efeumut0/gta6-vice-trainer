@@ -10,6 +10,7 @@
 // duration of our own call only. Runs on the frame tick, on the title thread.
 #include "game.h"
 #include <string>
+#include <vector>
 
 #include <algorithm>
 #include <cstdio>
@@ -75,6 +76,8 @@ using catalog = std::array<catalog_weapon, 192>;
 
 catalog weapon_catalog{};
 std::atomic<uint32_t> weapon_count{0}; // 0 until the catalog was read in game; fixed afterwards
+std::vector<catalog_weapon> item_catalog{};
+std::atomic<uint32_t> item_catalog_count{0};
 float catalog_timer = 0.0f;
 
 std::atomic<uint32_t> give_request{0}; // catalog index + 1 to give on the next frame tick
@@ -237,24 +240,34 @@ bool build_catalog() {
         !entries || !read(database + 0x60, &entry_count) || !entry_count) {
         return false; // not in game yet
     }
-    // 1. Every item of the weapon kind, placeholders left out.
+    // 1. Every item of the weapon kind, placeholders left out; also collect named non-weapon items.
     static catalog found{};
     size_t found_count = 0;
+    std::vector<catalog_weapon> found_items;
     static std::array<uint8_t, item_entry_size * 64> chunk{};
     for (size_t first = 0; first < entry_count; first += 64) {
         const size_t batch = (std::min)(static_cast<size_t>(64), entry_count - first);
         if (!host::read_memory(entries + first * item_entry_size, chunk.data(), batch * item_entry_size)) {
             return false;
         }
-        for (size_t i = 0; i < batch && found_count < found.size(); ++i) {
+        for (size_t i = 0; i < batch; ++i) {
             uint32_t type = 0;
             uint32_t kind = 0;
             std::memcpy(&type, &chunk[i * item_entry_size + 0x10], sizeof(type));
             std::memcpy(&kind, &chunk[i * item_entry_size + 0x18], sizeof(kind));
-            if (kind == weapon_item_kind &&
-                std::find(placeholder_weapon_types.begin(), placeholder_weapon_types.end(), type) ==
-                    placeholder_weapon_types.end()) {
-                found[found_count++] = {type, 0, {}};
+            if (kind == weapon_item_kind) {
+                if (found_count < found.size() &&
+                    std::find(placeholder_weapon_types.begin(), placeholder_weapon_types.end(), type) ==
+                        placeholder_weapon_types.end()) {
+                    found[found_count++] = {type, 0, {}};
+                }
+            } else if (type) {
+                catalog_weapon entry{type, kind, {}};
+                if (game_text(type, entry.name, sizeof(entry.name)) &&
+                    std::none_of(found_items.begin(), found_items.end(),
+                        [type](const catalog_weapon& existing) { return existing.type == type; })) {
+                    found_items.push_back(entry);
+                }
             }
         }
     }
@@ -303,8 +316,12 @@ bool build_catalog() {
     }
     std::sort(weapon_catalog.begin(), weapon_catalog.begin() + static_cast<ptrdiff_t>(count),
         [](const catalog_weapon& a, const catalog_weapon& b) { return _stricmp(a.name, b.name) < 0; });
+    std::sort(found_items.begin(), found_items.end(),
+        [](const catalog_weapon& a, const catalog_weapon& b) { return _stricmp(a.name, b.name) < 0; });
+    item_catalog = std::move(found_items);
+    item_catalog_count.store(static_cast<uint32_t>(item_catalog.size()), std::memory_order_release);
     weapon_count.store(static_cast<uint32_t>(count), std::memory_order_release);
-    log("%zu weapons read from the game (%zu of the weapon kind)", count, found_count);
+    log("%zu weapons and %zu items read from the game (%zu of the weapon kind)", count, item_catalog.size(), found_count);
     return count != 0;
 }
 
@@ -412,7 +429,7 @@ victory_game_result VICTORY_MOD_CALL api_find_item(const char* name, uint32_t* t
     if (previous!=entries || previous_count!=count || query!=name) {
         previous=entries; previous_count=count; query=name; next=0; match=0;
     }
-    for (unsigned budget=0; !match && next<count && budget<8; ++budget) {
+    for (unsigned budget=0; !match && next<count && budget<64; ++budget) {
         const uintptr_t entry=entries+next++*item_entry_size;
         uint32_t key=0, kind=0;
         char label[128]{};
@@ -421,6 +438,19 @@ victory_game_result VICTORY_MOD_CALL api_find_item(const char* name, uint32_t* t
     }
     if (match) { *type=match; return VICTORY_GAME_OK; }
     return next<count ? VICTORY_GAME_PENDING : VICTORY_GAME_INVALID_ARGUMENT;
+}
+
+uint32_t VICTORY_MOD_CALL api_item_count() {
+    return item_catalog_count.load(std::memory_order_acquire);
+}
+
+victory_game_result VICTORY_MOD_CALL api_item_info(uint32_t index, victory_weapon_info* out) {
+    if (!out || index >= item_catalog_count.load(std::memory_order_acquire)) {
+        return VICTORY_GAME_INVALID_ARGUMENT;
+    }
+    out->type = item_catalog[index].type;
+    std::memcpy(out->name, item_catalog[index].name, sizeof(out->name));
+    return VICTORY_GAME_OK;
 }
 
 int VICTORY_MOD_CALL api_weapon_equipped(uint32_t type) {

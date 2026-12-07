@@ -21,14 +21,15 @@ inline constexpr Control controls[] = {
 };
 
 inline bool allowed(unsigned key) {
-    return key>=VK_BACK && key<255 && key!=VK_ESCAPE && key!=VK_BACK && key!=VK_F9 &&
+    return (key==VK_MBUTTON || key==VK_XBUTTON1 || key==VK_XBUTTON2 || (key>=VK_BACK && key<255)) &&
+        key!=VK_ESCAPE && key!=VK_BACK && key!=VK_F9 &&
         key!=VK_LSHIFT && key!=VK_RSHIFT && key!=VK_LCONTROL && key!=VK_RCONTROL &&
         key!=VK_LMENU && key!=VK_RMENU;
 }
 
 struct Preferences {
-    bool english=false;
-    int opacity=100;
+    bool english=true;
+    int transparency=0;
     std::map<std::string,unsigned,std::less<>> keys;
 
     Preferences() { for (auto control : controls) keys.emplace(control.id,control.key); }
@@ -62,10 +63,16 @@ inline Preferences load(const std::filesystem::path& path) {
         const auto id=line.substr(0,split);
         const auto text=line.substr(split+1);
         if(id=="language") { prefs.english=text=="en"; continue; }
+        if(id=="transparency") {
+            int value=0;
+            const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),value);
+            if(error==std::errc{} && end==text.data()+text.size()) prefs.transparency=std::clamp(value,0,100);
+            continue;
+        }
         if(id=="opacity") {
             int value=100;
             const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),value);
-            if(error==std::errc{} && end==text.data()+text.size()) prefs.opacity=std::clamp(value,20,100);
+            if(error==std::errc{} && end==text.data()+text.size()) prefs.transparency=std::clamp(100-value,0,100);
             continue;
         }
         if(id.empty() || id.size()>80 || (!prefs.keys.contains(id) && !id.starts_with("action."))) continue;
@@ -77,7 +84,7 @@ inline Preferences load(const std::filesystem::path& path) {
     std::array<bool,256> used{};
     for(const auto& [id,key] : prefs.keys) {
         if(!key) continue;
-        if(used[key]) { Preferences defaults; defaults.english=prefs.english; defaults.opacity=prefs.opacity; return defaults; }
+        if(used[key]) { Preferences defaults; defaults.english=prefs.english; defaults.transparency=prefs.transparency; return defaults; }
         used[key]=true;
     }
     return prefs;
@@ -92,7 +99,7 @@ inline bool save(const std::filesystem::path& path,const Preferences& prefs) {
     temporary+=L".tmp";
     std::ofstream output(temporary,std::ios::trunc);
     output << "language=" << (prefs.english ? "en" : "tr") << '\n';
-    output << "opacity=" << prefs.opacity << '\n';
+    output << "transparency=" << prefs.transparency << '\n';
     for(const auto& [id,key] : prefs.keys) output << id << '=' << key << '\n';
     output.close();
     if(output && MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) return true;

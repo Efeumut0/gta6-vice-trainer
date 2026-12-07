@@ -102,11 +102,14 @@ static void preferences_interactions() {
     const auto tick=[&](int key=0){pressedKey=key;menu::frame(&f);pressedKey=0;};
     menu::pointer_input(-1,-1,false,0);
     tick();
+    if(std::string(menu::api()->translate("Canı doldur"))!="Restore health") std::exit(27);
+    tick(VK_RETURN);
+    if(std::string(menu::api()->translate("Canı doldur"))!="Canı doldur") std::exit(27);
     tick(VK_RETURN);
     if(std::string(menu::api()->translate("Canı doldur"))!="Restore health") std::exit(27);
     menu::selected=1;
-    tick(VK_LEFT);
-    if(menu::preferences.opacity!=90) std::exit(27);
+    tick(VK_RIGHT);
+    if(menu::preferences.transparency!=10) std::exit(27);
 
     menu::selected=12; // Settings contains language, opacity, reset, nine controls and one action.
     tick(VK_RETURN);
@@ -120,7 +123,7 @@ static void preferences_interactions() {
     tick('K');
     if(menu::open || activations!=before+1) std::exit(30);
     const auto saved=menu_preferences::load(menu_preferences::file());
-    if(!saved.english || saved.opacity!=90 || saved.key("action.heal")!='K') std::exit(31);
+    if(!saved.english || saved.transparency!=10 || saved.key("action.heal")!='K') std::exit(31);
 
     tick(VK_F5);
     menu::selected=3;
@@ -135,6 +138,12 @@ static void preferences_interactions() {
     tick();
     tick(VK_BACK);
     if(menu::preferences.key("action.heal")) std::exit(33);
+    tick(VK_RETURN);
+    tick();
+    tick(VK_XBUTTON1);
+    if(menu::preferences.key("action.heal")!=VK_XBUTTON1 || menu::key_name(VK_XBUTTON1)!="Mouse 4") std::exit(33);
+    const auto saved_mouse=menu_preferences::load(menu_preferences::file());
+    if(saved_mouse.key("action.heal")!=VK_XBUTTON1) std::exit(33);
 
     menu::open=false;
     menu::configure_updates("0.14.2",nullptr);
@@ -183,9 +192,9 @@ for(auto [width,height]:{std::pair{320,200},{640,360},{864,776},{1280,720},{1920
     w=width;h=height;victory_mod_frame f{};f.width=width;f.height=height;f.draw_rect=rect;f.draw_text=text;f.measure_text=measure;
     drawn.clear();menu::draw_panel(&f,rows,{},"");
     if(drawn!=value || (width>=864 && panelHeight<=panelWidth))return 5;
-    if(width==864 && panelWidth!=450)return 6;
-    if(width==1280 && (panelWidth<538 || panelWidth>540))return 7;
-    if(width>=1920 && panelWidth!=640)return 8;
+    if(width==864 && panelWidth!=520)return 6;
+    if(width==1280 && (panelWidth<629 || panelWidth>631))return 7;
+    if(width>=1920 && panelWidth!=780)return 8;
 }
 interactions();puts("Tabs, arrows, row actions, wheel, close, drag and reopen passed");
 preferences_interactions();puts("Language, shortcut capture, duplicate prevention, remapping and persistence passed");

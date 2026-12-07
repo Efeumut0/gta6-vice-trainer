@@ -106,6 +106,9 @@ std::string key_name(unsigned key) {
     case VK_UP: return "↑"; case VK_DOWN: return "↓";
     case VK_RETURN: return "Enter"; case VK_SHIFT: return "Shift";
     case VK_SPACE: return translate("Boşluk");
+    case VK_MBUTTON: return "Mouse 3";
+    case VK_XBUTTON1: return "Mouse 4";
+    case VK_XBUTTON2: return "Mouse 5";
     case VK_CONTROL: return "Ctrl"; case VK_MENU: return "Alt";
     }
     wchar_t wide[64];
@@ -249,8 +252,8 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     const char* title = several_owners ? translate("MODLAR") : items.front().owner_name.c_str();
     const float height = static_cast<float>(frame->height);
     const bool portrait = height >= 400.f;
-    const float preferredWidth = std::clamp(frame->width * 0.52f, 450.f, 640.f);
-    const float widthLimit = portrait ? (std::min)(preferredWidth, (height - 20.f) * .77f) : 420.f;
+    const float preferredWidth = std::clamp(frame->width * 0.58f, 520.f, 780.f);
+    const float widthLimit = portrait ? (std::min)(preferredWidth, (height - 20.f) * .90f) : 480.f;
     const float width = (std::min)(widthLimit,static_cast<float>(frame->width)-20.f);
     if (width < 100.f || height < 100.f || selected >= rows.size()) return;
     const bool spacious = width >= 360.f && height >= 460.f;
@@ -299,7 +302,7 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     first = std::clamp(first, begin, rows.size() - count);
     if (selected >= begin && selected < first) first = selected;
     if (count && selected >= first + count) first = selected + 1 - count;
-    const float panel_h = (std::max)(portrait ? width*1.28f : 0.f, fixed + step * count + extra);
+    const float panel_h = (std::min)(height, (std::max)(portrait ? width*1.10f : 0.f, fixed + step * count + extra));
     const float rowGap = count && spacious ? (std::min)(12.f,(panel_h-fixed-extra-count*step)/count) : 0.f;
     const float rowPitch = step + rowGap;
     const float max_x = std::max(0.f,frame->width-width);
@@ -320,10 +323,10 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     constexpr uint32_t surface=0x101E2AFF, headerInk=0x183746FF;
     constexpr uint32_t shell=0xFFF1DAFF, lagoon=0x78D5CCFF, coral=0xFFAB88FF;
     const auto with_opacity=[](uint32_t color,int opacity) {
-        const uint32_t alpha=static_cast<uint32_t>(std::lround((color&0xFF)*std::clamp(opacity,20,100)/100.0f));
+        const uint32_t alpha=static_cast<uint32_t>(std::lround((color&0xFF)*std::clamp(opacity,0,100)/100.0f));
         return (color&0xFFFFFF00u)|std::clamp(alpha,0u,255u);
     };
-    const int opacity=preferences.opacity;
+    const int opacity=100-std::clamp(preferences.transparency,0,100);
     const uint32_t surfaceBg=with_opacity(surface,opacity);
     const uint32_t headerBg=with_opacity(headerInk,opacity);
     frame->draw_rect(left,top,width,panel_h,surfaceBg);
@@ -511,14 +514,14 @@ void VICTORY_MOD_CALL setting_activate(void* user) {
         save_preferences(std::move(next));
     } else if(row.id=="opacity") {
         auto next=preferences;
-        next.opacity=next.opacity<=20 ? 100 : next.opacity-10;
+        next.transparency=next.transparency>=100 ? 0 : next.transparency+10;
         save_preferences(std::move(next));
     } else if(row.id=="update") {
         if(request_update) request_update();
     } else if(row.id=="reset") {
         Preferences next;
         next.english=preferences.english;
-        next.opacity=preferences.opacity;
+        next.transparency=preferences.transparency;
         save_preferences(std::move(next));
     } else {
         capture_binding=row.id;
@@ -532,8 +535,8 @@ void VICTORY_MOD_CALL setting_adjust(void* user,int direction,int,int repeat) {
     const auto& row=*static_cast<SettingRow*>(user);
     if(row.id=="opacity") {
         auto next=preferences;
-        next.opacity=std::clamp(next.opacity+direction*10,20,100);
-        if(next.opacity!=preferences.opacity) save_preferences(std::move(next));
+        next.transparency=std::clamp(next.transparency+direction*10,0,100);
+        if(next.transparency!=preferences.transparency) save_preferences(std::move(next));
         return;
     }
     if(!repeat) setting_activate(user);
@@ -543,7 +546,7 @@ void VICTORY_MOD_CALL setting_value(void* user,char* out,size_t n) {
     if(row.id=="language") {
         std::snprintf(out,n,"%s",preferences.english ? "English" : "Türkçe");
     } else if(row.id=="opacity") {
-        std::snprintf(out,n,"< %d%% >",preferences.opacity);
+        std::snprintf(out,n,"< %d%% >",preferences.transparency);
     } else {
         const auto name=row.id==capture_binding ? std::string(translate("Tuş bekleniyor")) : key_name(preferences.key(row.id));
         std::snprintf(out,n,"%s",name.c_str());
@@ -674,6 +677,7 @@ void pointer_input(float x, float y, bool click, int wheel, bool down) {
 }
 
 bool is_open() { return open; }
+int transparency_percent() { return preferences.transparency; }
 
 void frame(const victory_mod_frame* frame) {
     auto clear_status = [] {

@@ -169,4 +169,16 @@ int read_tracker(Entity vehicle, uint32_t& part, uint32_t& handle) {
     }
     return unknown ? tracker_unknown : no_tracker;
 }
+
+bool set_run_multiplier(Entity ped, float rate) {
+    uint32_t handle=0;
+    constexpr uintptr_t comp51_offset=0x04DA6540;
+    constexpr std::array<uint8_t,12> comp51_sig{0x89,0xC8,0x25,0x00,0x00,0x3E,0x00,0x3D,0x00,0x00,0x06,0x00};
+    if (!identity(ped,handle) || !signature(comp51_offset,comp51_sig)) return false;
+    const auto comp=component(handle,comp51_offset);
+    if (!comp) return false;
+    const float clamped=std::clamp(rate,0.f,2.f);
+    SIZE_T written=0;
+    return WriteProcessMemory(GetCurrentProcess(),reinterpret_cast<void*>(comp+0x1C0),&clamped,sizeof(clamped),&written) && written==sizeof(clamped);
+}
 }

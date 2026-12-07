@@ -102,6 +102,7 @@ bool read_lock(Entity vehicle,LockState& lock) {
 }
 bool unlocked(const LockState& lock) {return lock.doors==1 && !(lock.engine&0x3000);}
 bool unlock(Entity vehicle) {unlockWrite=vehicle; return true;}
+bool set_run_multiplier(Entity,float) {return false;}
 int read_tracker(Entity vehicle,uint32_t& part,uint32_t& handle) {
     if (!identity(vehicle,handle)) return unavailable;
     part=42;

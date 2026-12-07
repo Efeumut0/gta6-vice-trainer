@@ -43,8 +43,10 @@ Ped runOwner{};
 std::atomic<bool> releaseRun{false};
 
 void releaseRunOverride() {
-    if(runOwner.valid() && ENTITY::DOES_ENTITY_EXIST(runOwner))
-        PED::SET_PED_MOVE_RATE_OVERRIDE(runOwner,1.f);
+    if(runOwner.valid()) {
+        vehicle_access::set_run_multiplier(runOwner,1.f);
+        if(ENTITY::DOES_ENTITY_EXIST(runOwner)) PED::SET_PED_MOVE_RATE_OVERRIDE(runOwner,1.f);
+    }
     runOwner={};
 }
 ULONGLONG lastRepair = 0;
@@ -401,6 +403,7 @@ void tick(Ped p) {
     }
     lastPed=p;
     if(int rate=activeOptions[Run]){
+        vehicle_access::set_run_multiplier(p,rates[rate]);
         PED::SET_PED_MOVE_RATE_OVERRIDE(p,rates[rate]);
         runOwner=p;
     }

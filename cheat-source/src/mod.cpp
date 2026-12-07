@@ -349,14 +349,9 @@ void set_wanted(victory_wanted_mode wanted, int direction) {
         return;
     }
     victory_wanted_status wanted_status{};
-    if (game->wanted_status(&wanted_status) != VICTORY_GAME_OK) {
-        if (wanted == VICTORY_WANTED_HIDE_IDENTITY) {
-            set_status(VICTORY_MENU_BAD, "Karakter hazır değil. Kimlik gizleme şu anda ayarlanamıyor");
-            return;
-        }
-    }
+    const bool status_ok = game->wanted_status(&wanted_status) == VICTORY_GAME_OK;
     bool skipped = false;
-    if (wanted == VICTORY_WANTED_HIDE_IDENTITY && wanted_status.police_engaged) {
+    if (wanted == VICTORY_WANTED_HIDE_IDENTITY && (!status_ok || wanted_status.police_engaged)) {
         skipped = true;
         wanted = direction < 0 ? VICTORY_WANTED_NORMAL : VICTORY_WANTED_NEVER;
     }
@@ -400,7 +395,7 @@ void VICTORY_MOD_CALL wanted_activate(void*) {
 
 void VICTORY_MOD_CALL wanted_adjust(void*, int direction, int, int repeat) {
     if (!repeat) { // one step for each press; holding the key does not spin through
-        step_wanted(direction, false);
+        step_wanted(direction, true);
     }
 }
 
@@ -412,18 +407,18 @@ void VICTORY_MOD_CALL wanted_value(void*, char* out, size_t size) {
     const bool readable = game->wanted_status(&wanted_status) == VICTORY_GAME_OK;
     switch (game->wanted_mode()) {
     case VICTORY_WANTED_NEVER:
-        local_format(out, size, "<  Aranma kapalı  (%u suç, %u kovalamaca önlendi)  >", wanted_status.crimes_dropped,
+        local_format(out, size, "< Aranma kapalı (%u suç, %u kovalamaca önlendi) >", wanted_status.crimes_dropped,
             wanted_status.chases_ended);
         break;
     case VICTORY_WANTED_HIDE_IDENTITY:
-        local_format(out, size, "<  Kimlik gizli  (%u kayıt silindi)  >", wanted_status.identity_wipes);
+        local_format(out, size, "< Kimlik gizli (%u kayıt silindi) >", wanted_status.identity_wipes);
         break;
     default:
         if (!readable) {
-            local_format(out, size, "<  Normal  >");
+            local_format(out, size, "< Normal >");
         } else {
-            local_format(out, size, wanted_status.police_engaged ? "<  Normal  (seviye %d, polis peşinde)  >"
-                                                                 : "<  Normal  (seviye %d)  >", wanted_status.level);
+            local_format(out, size, wanted_status.police_engaged ? "< Normal (seviye %d, polis peşinde) >"
+                                                                 : "< Normal (seviye %d) >", wanted_status.level);
         }
         break;
     }
@@ -543,7 +538,7 @@ std::string weapon_display_name(const victory_weapon_info& weapon) {
     };
     char missing[24]{};
     std::snprintf(missing,sizeof(missing),"Silah %08X",weapon.type);
-    if (_stricmp(raw,missing)==0) return local_text("Adı bilinmeyen silah");
+    if (_stricmp(raw,missing)==0) return std::string(local_text("Adı bilinmeyen silah"))+" ("+std::string(raw+6)+")";
     std::string name(raw);
     for (const auto& term : terms)
         if (_stricmp(raw,term.source)==0) return local_text(term.display);
@@ -614,35 +609,77 @@ int inventory_control(int operation,uint32_t type=0) {
 struct Supply { const char* label; const char* catalog; };
 constexpr Supply supplies[]={{"Sigara","Cigarette"},{"Adrenalin","Adrenaline"},{"Ağrı kesici","Painkillers"},{"Bandaj","Bandage"}};
 int supply_index=0, pending_supply=-1;
-bool supply_submitted=false;
-void VICTORY_MOD_CALL supply_adjust(void*,int d,int,int) {
+bool supply_submitted=false, supply_tried_local=false;
+std::string pending_supply_name;
+bool item_catalog_supported() {
+    return VICTORY_GAME_API_HAS(game,item_info) && game->item_count && game->item_info && game->item_count()>0;
+}
+void VICTORY_MOD_CALL supply_adjust(void*,int d,int large,int) {
+    if (item_catalog_supported()) {
+        const int count=static_cast<int>(game->item_count());
+        const int step=(std::min)(large ? 10 : 1, count);
+        supply_index=(supply_index%count+count+(d>0 ? step : count-step))%count;
+        return;
+    }
     const int count=static_cast<int>(std::size(supplies));
     supply_index=(supply_index+d+count)%count;
 }
 void VICTORY_MOD_CALL supply_value(void*,char* out,size_t n) {
-    local_format(out,n,"< %s >",supplies[supply_index].label);
+    if (item_catalog_supported()) {
+        const uint32_t count=game->item_count();
+        const uint32_t index=static_cast<uint32_t>(supply_index)%count;
+        victory_weapon_info info{};
+        if (game->item_info(index,&info)==VICTORY_GAME_OK) {
+            local_format(out,n,"< %s (%u/%u) >",info.name,index+1,count);
+            return;
+        }
+    }
+    local_format(out,n,"< %s >",supplies[static_cast<size_t>(supply_index)%std::size(supplies)].label);
 }
 void VICTORY_MOD_CALL supply_activate(void*) {
     if (pending_supply>=0) { set_status(VICTORY_MENU_INFO,"Önceki eşya işlemi sürüyor"); return; }
+    if (item_catalog_supported()) {
+        const uint32_t count=game->item_count();
+        const uint32_t index=static_cast<uint32_t>(supply_index)%count;
+        victory_weapon_info info{};
+        if (game->item_info(index,&info)==VICTORY_GAME_OK) {
+            if (!inventory_control(1,info.type)) {
+                set_status(VICTORY_MENU_BAD,"%s: karakter hazır değil",info.name);
+                return;
+            }
+            pending_supply=static_cast<int>(index);
+            pending_supply_name=info.name;
+            supply_submitted=true;
+            set_status(VICTORY_MENU_INFO,"%s envantere ekleniyor...",pending_supply_name.c_str());
+            return;
+        }
+    }
     if (!VICTORY_GAME_API_HAS(game,find_item) || !game->find_item) {
         set_status(VICTORY_MENU_BAD,"Bu SDK eşya kataloğunu desteklemiyor");return;
     }
-    pending_supply=supply_index;
+    pending_supply=supply_index%static_cast<int>(std::size(supplies));
+    pending_supply_name=supplies[pending_supply].label;
     supply_submitted=false;
-    set_status(VICTORY_MENU_INFO,"%s katalogda aranıyor",supplies[pending_supply].label);
+    supply_tried_local=false;
+    set_status(VICTORY_MENU_INFO,"%s katalogda aranıyor",pending_supply_name.c_str());
 }
 void update_supply() {
     if(pending_supply<0)return;
-    const auto supply=supplies[pending_supply];
     if(supply_submitted) {
         const int result=inventory_control(2);
         if (!result)return;
         set_status(result>0 ? VICTORY_MENU_GOOD : VICTORY_MENU_INFO,
-            result>0 ? "%s envantere eklendi (+1)" : "%s: miktar artışı doğrulanamadı",supply.label);
+            result>0 ? "%s envantere eklendi (+1)" : "%s: miktar artışı doğrulanamadı",pending_supply_name.c_str());
     } else {
+        const auto supply=supplies[pending_supply];
         uint32_t type=0;
-        const auto result=game->find_item(supply.catalog,&type);
+        const char* query=supply_tried_local ? supply.label : supply.catalog;
+        const auto result=game->find_item(query,&type);
         if(result==VICTORY_GAME_PENDING)return;
+        if(result==VICTORY_GAME_INVALID_ARGUMENT && !supply_tried_local && std::strcmp(supply.label,supply.catalog)!=0) {
+            supply_tried_local=true;
+            return;
+        }
         if(result==VICTORY_GAME_OK && inventory_control(1,type)) {supply_submitted=true;return;}
         set_status(VICTORY_MENU_INFO,result==VICTORY_GAME_INVALID_ARGUMENT ?
             "%s bu adla katalogda bulunamadı" : "%s: karakter veya katalog hazır değil",supply.label);
@@ -658,7 +695,7 @@ void update_weapon_give(float delta) {
         }
         weapon_give_pending = false;
         if (result == VICTORY_GAME_OK) {
-            weapon_check_timer = 2.0f;
+            weapon_check_timer = 2.5f;
             hand_attempted=false;
             inventory_control(0,weapon_checked.type);
             set_status(VICTORY_MENU_INFO, "%s: kuşanma kontrol ediliyor...", weapon_display_name(weapon_checked).c_str());
@@ -673,7 +710,7 @@ void update_weapon_give(float delta) {
     if (weapon_check_timer <= 0.0f) {
         return;
     }
-    const int equipped = game->weapon_equipped(weapon_checked.type);
+    const int equipped = game->weapon_equipped(weapon_checked.type)==1 || inventory_control(3,weapon_checked.type)==1 ? 1 : 0;
     weapon_check_timer -= delta;
     if (!hand_attempted && equipped!=1 && weapon_check_timer<=1.4f) {
         hand_attempted=true;

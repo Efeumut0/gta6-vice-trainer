@@ -24,6 +24,7 @@ void leave_mod();
 
 namespace menu {
 bool is_open();
+int transparency_percent();
 void pointer_input(float x, float y, bool click, int wheel, bool down=false);
 
 // The mod whose on_load or on_frame is running; null outside of them. Rows are added to it.

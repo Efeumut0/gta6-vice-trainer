@@ -19,21 +19,28 @@ std::atomic<bool> ready{false}, endless{false};
 namespace {
 std::atomic<uint32_t> hand_request{}, item_request{};
 std::atomic<int> item_result{};
-std::atomic<ULONGLONG> item_deadline{};
+std::atomic<ULONGLONG> item_deadline{}, hand_deadline{};
+std::atomic<uint32_t> equipped_query{};
 }
 extern "C" __declspec(dllexport) int inventoryControl(int action, uint32_t type) {
     if (action==2) {
         if (GetTickCount64()>item_deadline && item_request.exchange(0)) return -1;
         return item_result.exchange(0);
     }
-    if (!ready || !type || (action!=0 && action!=1)) return 0;
-    if (action==1) {
-        if (item_request.load()) return 0;
-        item_deadline=GetTickCount64()+5000;
-        item_result=0;
+    if (action==3) {
+        return type && equipped_query.load()==type ? 1 : 0;
     }
+    if (!ready || !type || (action!=0 && action!=1)) return 0;
+    if (action==0) {
+        hand_deadline=GetTickCount64()+2500;
+        hand_request.store(type);
+        return 1;
+    }
+    if (item_request.load()) return 0;
+    item_deadline=GetTickCount64()+5000;
+    item_result=0;
     uint32_t empty=0;
-    return (action==0 ? hand_request : item_request).compare_exchange_strong(empty,type);
+    return item_request.compare_exchange_strong(empty,type);
 }
 extern "C" __declspec(dllexport) int vitalsControl(int action) {
     if (action == 0) return ready.load();
@@ -94,17 +101,33 @@ void runVitals() {
                 } else if (action == 2) result = 2;
             }
         }
-        if (auto type=hand_request.exchange(0); type && ped.valid() &&
-            nativeExists(0x770BD74372134FD0ull) && nativeExists(0xAB6883F352096D4Dull) &&
-            WEAPON::HAS_PED_GOT_WEAPON(ped,type,0,FALSE))
-            WEAPON::SET_CURRENT_PED_WEAPON(ped,type,TRUE,0,FALSE,FALSE,4);
+        if (ped.valid() && nativeExists(0x465FE2ABC5781BB4ull)) {
+            Hash current=0;
+            if (WEAPON::GET_CURRENT_PED_WEAPON(ped,reinterpret_cast<Any>(&current),0,FALSE)) equipped_query=current;
+        } else equipped_query=0;
+        if (auto type=hand_request.load()) {
+            if (GetTickCount64()>hand_deadline || !ped.valid()) {
+                hand_request.compare_exchange_strong(type,0);
+            } else if (nativeExists(0x770BD74372134FD0ull) && nativeExists(0xAB6883F352096D4Dull) &&
+                WEAPON::HAS_PED_GOT_WEAPON(ped,type,0,FALSE)) {
+                WEAPON::SET_CURRENT_PED_WEAPON(ped,type,TRUE,0,FALSE,FALSE,4);
+                Hash current=0;
+                if (!nativeExists(0x465FE2ABC5781BB4ull) ||
+                    !WEAPON::GET_CURRENT_PED_WEAPON(ped,reinterpret_cast<Any>(&current),0,FALSE) || current!=type) {
+                    WEAPON::SET_CURRENT_PED_WEAPON(ped,type,TRUE,0,FALSE,FALSE,0);
+                }
+                hand_request.compare_exchange_strong(type,0);
+            }
+        }
         if (auto type=item_request.exchange(0)) {
             bool increased=false;
             if (GetTickCount64()<=item_deadline && ped.valid() && nativeExists(0xAA86B93EC62DDFCEull) && nativeExists(0xEE189281A02E1E0Full)) {
                 const int before=WEAPON::GET_PED_AMMO_BY_TYPE(ped,type);
                 if (before>=0 && before<INT_MAX) {
-                    WEAPON::SET_PED_AMMO_BY_TYPE(ped,type,before+1,0xE4DF46D5);
-                    increased=WEAPON::GET_PED_AMMO_BY_TYPE(ped,type)>before;
+                    for (uint32_t reason : {0xE4DF46D5u, 0u, 0x3B8F078Au}) {
+                        WEAPON::SET_PED_AMMO_BY_TYPE(ped,type,before+1,reason);
+                        if (WEAPON::GET_PED_AMMO_BY_TYPE(ped,type)>before) { increased=true; break; }
+                    }
                 }
             }
             item_result=increased ? 1 : -1;

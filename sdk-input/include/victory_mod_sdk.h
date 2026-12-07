@@ -199,6 +199,9 @@ typedef struct victory_game_api {
     /* -1 if unavailable, 0 if off, 1 if drain is blocked. */
     int(VICTORY_MOD_CALL* focus_lock_state)(void);
     int(VICTORY_MOD_CALL* set_focus_lock)(int enabled);
+    /* Non-weapon items read from the title once in game, sorted by name. */
+    uint32_t(VICTORY_MOD_CALL* item_count)(void);
+    victory_game_result(VICTORY_MOD_CALL* item_info)(uint32_t index, victory_weapon_info* out);
 } victory_game_api;
 
 /* 1 when the host's game API is new enough to have this member (members are added at the end). */

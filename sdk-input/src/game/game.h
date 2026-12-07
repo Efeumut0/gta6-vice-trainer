@@ -114,6 +114,8 @@ victory_game_result VICTORY_MOD_CALL api_weapon_info(uint32_t index, victory_wea
 victory_game_result VICTORY_MOD_CALL api_give_weapon(uint32_t type, uint32_t rounds);
 victory_game_result VICTORY_MOD_CALL api_give_weapon_result(uint32_t* type);
 victory_game_result VICTORY_MOD_CALL api_find_item(const char* name, uint32_t* type);
+uint32_t VICTORY_MOD_CALL api_item_count();
+victory_game_result VICTORY_MOD_CALL api_item_info(uint32_t index, victory_weapon_info* out);
 int VICTORY_MOD_CALL api_weapon_equipped(uint32_t type);
 
 uint32_t VICTORY_MOD_CALL api_vehicle_model_count();

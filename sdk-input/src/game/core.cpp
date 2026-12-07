@@ -283,6 +283,8 @@ const victory_game_api game_api = {
     api_find_item,
     api_focus_lock_state,
     api_set_focus_lock,
+    api_item_count,
+    api_item_info,
 };
 
 } // namespace
