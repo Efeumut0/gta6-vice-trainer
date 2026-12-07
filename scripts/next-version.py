@@ -16,6 +16,8 @@ def next_version(current, tags):
     published = (parse_version(tag[1:]) for tag in tags if tag.startswith("v"))
     newest_tag = max((tag for tag in published if tag is not None), default=version)
     major, minor, patch = max(version, newest_tag)
+    if patch >= 9:
+        return major, minor + 1, 0
     return major, minor, patch + 1
 
 
