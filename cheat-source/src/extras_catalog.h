@@ -4,7 +4,7 @@ namespace extras {
 // Parked vehicle selection checks live slots and round-trips entity references.
 inline constexpr bool vehicle_access_enabled = true;
 enum Page { Home, Movement, Vehicle, Player, World, Settings, PageCount };
-enum Id { Jump, Run, Launch, Step, Partner, Bring, Repair, Wash, Tyres, Flip, Boost, Stop, CarJump, Doors, Engine, Headlights, AutoRepair, Nearest, Kit, Stars, AllVitals, Clock, ShiftClock, FreezeClock, Slow, Weather, Gravity, Traffic, Peds, Scatter, Radio, Camera, Effects, RemoveTracker, DisableAlarm, SelectVehicleTarget, ClearVehicleTarget, Count };
+enum Id { Jump, Run, Launch, Step, Partner, Bring, Repair, Wash, Tyres, Flip, Boost, Stop, CarJump, Doors, Engine, Headlights, AutoRepair, Nearest, Kit, Stars, AllVitals, Clock, ShiftClock, FreezeClock, Slow, Weather, Gravity, Traffic, Peds, Scatter, Radio, Camera, Effects, RemoveTracker, DisableAlarm, Refuel, Nitro, SelectVehicleTarget, ClearVehicleTarget, Count };
 struct Feature { Page page; const char* label; const char* description; const char* choices[13]; int count; bool toggle; };
 inline constexpr Feature features[] = {
     {Movement, "Süper zıplama", "Yaya durumdayken her zıplamaya bir kez güç katar.", {"Kapalı", "Açık"}, 2, true},
@@ -42,6 +42,8 @@ inline constexpr Feature features[] = {
     {World, "Görüntü filtresini temizle", "Etkin renk ve ışık filtresini kaldırır.", {}, 0, false},
     {Vehicle, "Takip cihazını kaldır", "Hedefteki veya bindiğin araçtaki doğrulanmış takip cihazını çıkarır.", {}, 0, false},
     {Vehicle, "Alarmı kapat", "Hedefteki veya bindiğin araçtaki etkin alarmı kapatır.", {}, 0, false},
+    {Vehicle, "Yakıtı doldur", "Bindiğin veya seçtiğin aracın yakıtını doldurur.", {}, 0, false},
+    {Vehicle, "Sınırsız nitro", "Araca nitro takar ve sürerken dolu tutar.", {"Kapalı", "Açık"}, 2, true},
     {Vehicle, "Baktığım aracı seç", "Kameranın ortasında ilk görülen aracı seçer.", {}, 0, false},
     {Vehicle, "Araç hedefini bırak", "Araç işlemlerini normal araç seçimine döndürür.", {}, 0, false},
 };

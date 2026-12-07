@@ -119,6 +119,7 @@ uintptr_t __fastcall vehicle_create_detour(void* descriptor) {
             std::memcpy(&count_148, scratch.data() + 0x144, sizeof(count_148));
             std::memcpy(&ptr_148, scratch.data() + 0x148, sizeof(ptr_148));
             const bool arrays_fit = count_d0 <= 256 && count_148 <= 512;
+            bool stored = false;
             if (slot < model_templates.size() && model_id && arrays_fit) {
                 model_template& t = model_templates[slot];
                 const bool copied =
@@ -132,10 +133,13 @@ uintptr_t __fastcall vehicle_create_detour(void* descriptor) {
                     std::memcpy(t.bytes + 0xD0, &own_d0, sizeof(own_d0));
                     std::memcpy(t.bytes + 0x148, &own_148, sizeof(own_148));
                     model_template_count = (std::max)(model_template_count, slot + 1);
+                    stored = true;
                 }
             }
             unlock_template();
-            template_ready.store(true, std::memory_order_release);
+            if (stored) {
+                template_ready.store(true, std::memory_order_release);
+            }
         }
     }
     return original_vehicle_create(descriptor);

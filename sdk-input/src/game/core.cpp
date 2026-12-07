@@ -194,6 +194,9 @@ victory_game_result VICTORY_MOD_CALL api_teleport_player(const victory_vec3* pos
         return VICTORY_GAME_NOT_ON_FOOT;
     }
 
+    if (!std::isfinite(position->z)) {
+        return VICTORY_GAME_OUT_OF_WORLD;
+    }
     const long sector_x = std::lround(position->x / sector_size);
     const long sector_y = std::lround(position->y / sector_size);
     if (sector_x < INT16_MIN || sector_x > INT16_MAX || sector_y < INT16_MIN || sector_y > INT16_MAX) {

@@ -319,8 +319,15 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     };
     constexpr uint32_t surface=0x101E2AFF, headerInk=0x183746FF;
     constexpr uint32_t shell=0xFFF1DAFF, lagoon=0x78D5CCFF, coral=0xFFAB88FF;
-    frame->draw_rect(left,top,width,panel_h,surface);
-    frame->draw_rect(left,top,width,header-4,headerInk);
+    const auto with_opacity=[](uint32_t color,int opacity) {
+        const uint32_t alpha=static_cast<uint32_t>(std::lround((color&0xFF)*std::clamp(opacity,20,100)/100.0f));
+        return (color&0xFFFFFF00u)|std::clamp(alpha,0u,255u);
+    };
+    const int opacity=preferences.opacity;
+    const uint32_t surfaceBg=with_opacity(surface,opacity);
+    const uint32_t headerBg=with_opacity(headerInk,opacity);
+    frame->draw_rect(left,top,width,panel_h,surfaceBg);
+    frame->draw_rect(left,top,width,header-4,headerBg);
     const float unit=spacious ? 3.f : 2.f;
     const float center=x+6*unit, horizon=top+(header-4)/2.f;
     constexpr int slices[]={5,9,11,12,11};
@@ -345,7 +352,7 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
             Hit hit{tx,y,cell,tabsHeight,rows.front().item,Hit::Tab,static_cast<int>(t)};
             targets.push_back(hit);
             const bool active=*strip.active_tab==static_cast<int>(t);
-            frame->draw_rect(tx,y,cell-2,tabsHeight-4,active ? 0x28535EFF : (hit.contains(pointer_x,pointer_y) ? headerInk : 0x172E39FF));
+            frame->draw_rect(tx,y,cell-2,tabsHeight-4,active ? with_opacity(0x28535EFF,opacity) : (hit.contains(pointer_x,pointer_y) ? headerBg : with_opacity(0x172E39FF,opacity)));
             if(active)frame->draw_rect(tx,y+tabsHeight-6,cell-2,2,selected==0 ? coral : lagoon);
             float size=spacious ? 16.f : 13.f;
             const char* name=translate(strip.tab_names[t]);
@@ -360,9 +367,9 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
         Hit rowHit{left+5,y-2,width-10,rowPitch+(mark ? extra : 0),rows[i].item,Hit::Activate,0};
         targets.push_back(rowHit);
         if(!mark && rowHit.contains(pointer_x,pointer_y))
-            frame->draw_rect(rowHit.x,rowHit.y,rowHit.w,rowHit.h-1,headerInk);
+            frame->draw_rect(rowHit.x,rowHit.y,rowHit.w,rowHit.h-1,headerBg);
         if(mark) {
-            frame->draw_rect(left+5,y-2,width-10,rowPitch+extra-1,0x234953FF);
+            frame->draw_rect(left+5,y-2,width-10,rowPitch+extra-1,with_opacity(0x234953FF,opacity));
             frame->draw_rect(left+5,y-2,3,rowPitch+extra-1,coral);
         }
         const auto label=translate(items[rows[i].item].label.c_str());
@@ -375,7 +382,7 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
                 const float bx=right-(dir<0 ? 48.f : 23.f);
                 Hit button{bx,y-2,23,rowPitch,rows[i].item,Hit::Adjust,dir};
                 targets.push_back(button);
-                frame->draw_rect(bx,y,23,rowPitch-5,button.contains(pointer_x,pointer_y) ? 0x366270FF : headerInk);
+                frame->draw_rect(bx,y,23,rowPitch-5,button.contains(pointer_x,pointer_y) ? with_opacity(0x366270FF,opacity) : headerBg);
                 draw_text(frame,bx+6,y+(rowPitch-19)/2,15,lagoon,dir<0 ? "−" : "+");
             }
         }
@@ -401,7 +408,7 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
         frame->draw_rect(left+width-3,top+header+tabsHeight+(first-begin)*(track-thumb)/(rows.size()-begin-count),2,thumb,lagoon);
     }
     const float footer=top+panel_h-footerHeight;
-    frame->draw_rect(left,footer,width,footerHeight,0x172E39FF);
+    frame->draw_rect(left,footer,width,footerHeight,with_opacity(0x172E39FF,opacity));
     y=footer+(portrait ? 8.f : 3.f);
     if(details) {
         std::string rest=description;
@@ -502,11 +509,16 @@ void VICTORY_MOD_CALL setting_activate(void* user) {
         next.english=!next.english;
         status="Hazır";
         save_preferences(std::move(next));
+    } else if(row.id=="opacity") {
+        auto next=preferences;
+        next.opacity=next.opacity<=20 ? 100 : next.opacity-10;
+        save_preferences(std::move(next));
     } else if(row.id=="update") {
         if(request_update) request_update();
     } else if(row.id=="reset") {
         Preferences next;
         next.english=preferences.english;
+        next.opacity=preferences.opacity;
         save_preferences(std::move(next));
     } else {
         capture_binding=row.id;
@@ -516,13 +528,22 @@ void VICTORY_MOD_CALL setting_activate(void* user) {
         status_age=0;
     }
 }
-void VICTORY_MOD_CALL setting_adjust(void* user,int,int,int repeat) {
+void VICTORY_MOD_CALL setting_adjust(void* user,int direction,int,int repeat) {
+    const auto& row=*static_cast<SettingRow*>(user);
+    if(row.id=="opacity") {
+        auto next=preferences;
+        next.opacity=std::clamp(next.opacity+direction*10,20,100);
+        if(next.opacity!=preferences.opacity) save_preferences(std::move(next));
+        return;
+    }
     if(!repeat) setting_activate(user);
 }
 void VICTORY_MOD_CALL setting_value(void* user,char* out,size_t n) {
     const auto& row=*static_cast<SettingRow*>(user);
     if(row.id=="language") {
         std::snprintf(out,n,"%s",preferences.english ? "English" : "Türkçe");
+    } else if(row.id=="opacity") {
+        std::snprintf(out,n,"< %d%% >",preferences.opacity);
     } else {
         const auto name=row.id==capture_binding ? std::string(translate("Tuş bekleniyor")) : key_name(preferences.key(row.id));
         std::snprintf(out,n,"%s",name.c_str());
@@ -543,10 +564,11 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
         item.label=label; item.description=description; item.user=&row;
         item.visible=setting_visible; item.on_activate=setting_activate;
         if(row.id!="reset" && row.id!="update") item.value=setting_value;
-        if(row.id=="language") item.on_adjust=setting_adjust;
+        if(row.id=="language" || row.id=="opacity") item.on_adjust=setting_adjust;
         api_add_item(&item);
     };
     add("Dil","language","Menü dilini Türkçe ve İngilizce arasında değiştirir.");
+    add("Menü saydamlığı","opacity","Menü arka planının saydamlığını ayarlar.");
     add("Tuşları sıfırla","reset","Menü tuşlarını varsayılana döndürür ve işlem kısayollarını kaldırır.");
     if(request_update) add("Güncellemeyi indir","update","Yeni sürüm varsa indirir. Kurulum oyun kapandıktan sonra yapılır.");
     for(auto control : controls) add(control.label,control.id,"Seç ve yeni tuşa bas.");

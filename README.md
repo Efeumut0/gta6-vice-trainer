@@ -42,6 +42,6 @@ On Windows, run `pwsh -File scripts/build.ps1` with Visual Studio 2022, CMake an
 
 - **KillianG** for [GTA 6 Cheat Menu](https://github.com/KillianG/gta6-cheat-menu) and [Victory Mod SDK](https://github.com/KillianG/gta6-mod-sdk), which the trainer builds on.
 - **Ethan Aldrich (0x000NULL)** for [ViceHook](https://github.com/0x000NULL/vicehook), used to access the game's script functions.
-- **oakboat and the gta6master contributors** for the vehicle identity, lock, and tracker references in [gta6master](https://github.com/oakboat/gta6master).
+- **oakboat and the gta6master contributors** for the vehicle identity, lock, tracker, fuel, and nitrous references in [gta6master](https://github.com/oakboat/gta6master).
 - **modpapi and the ScriptHook VI contributors** for the native signatures and vehicle records in [ScriptHook VI](https://github.com/modpapi/scripthook-vi).
-- **ghstace and the GHST Trainer contributors** for the look-target example in [GHST Trainer](https://github.com/ghstace/ghst-trainer).
+- **ghstace and the GHST Trainer contributors** for the look-target and nitrous examples in [GHST Trainer](https://github.com/ghstace/ghst-trainer).

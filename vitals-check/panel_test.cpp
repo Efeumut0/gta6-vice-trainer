@@ -93,7 +93,7 @@ static void preferences_interactions() {
     menu::api()->add_item(&action);
     int page=1;
     menu::api()->add_settings(&page,1);
-    if(menu::items.size()!=13) std::exit(26);
+    if(menu::items.size()!=14) std::exit(26);
     victory_mod_frame f{};
     f.width=1280;f.height=720;w=1280;h=720;
     f.draw_rect=rect; f.draw_text=text; f.measure_text=measure; f.delta_seconds=.1f;
@@ -104,8 +104,11 @@ static void preferences_interactions() {
     tick();
     tick(VK_RETURN);
     if(std::string(menu::api()->translate("Canı doldur"))!="Restore health") std::exit(27);
+    menu::selected=1;
+    tick(VK_LEFT);
+    if(menu::preferences.opacity!=90) std::exit(27);
 
-    menu::selected=11; // Settings contains language, reset, nine controls and one action.
+    menu::selected=12; // Settings contains language, opacity, reset, nine controls and one action.
     tick(VK_RETURN);
     tick();
     tick(VK_F5); // F5 is already assigned to opening the menu.
@@ -117,17 +120,17 @@ static void preferences_interactions() {
     tick('K');
     if(menu::open || activations!=before+1) std::exit(30);
     const auto saved=menu_preferences::load(menu_preferences::file());
-    if(!saved.english || saved.key("action.heal")!='K') std::exit(31);
+    if(!saved.english || saved.opacity!=90 || saved.key("action.heal")!='K') std::exit(31);
 
     tick(VK_F5);
-    menu::selected=2;
+    menu::selected=3;
     tick(VK_RETURN);
     tick();
     tick('P');
     tick('P');
     if(menu::open || menu::preferences.key(menu_preferences::Toggle)!='P') std::exit(32);
     tick('P');
-    menu::selected=11;
+    menu::selected=12;
     tick(VK_RETURN);
     tick();
     tick(VK_BACK);

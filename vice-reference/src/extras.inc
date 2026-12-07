@@ -129,9 +129,12 @@ int checkEffect(Ped p) {
             (c.id==Nearest || c.id==Doors || c.id==RemoveTracker);
         if(!access_check && !c.camera_targeted && !ENTITY::DOES_ENTITY_EXIST(c.target))return -7;
         switch(c.id){
-        case Repair:
-            matched=VEHICLE::GET_VEHICLE_ENGINE_HEALTH(c.target)>=990.f &&
-                    VEHICLE::GET_VEHICLE_BODY_HEALTH(c.target)>=990.f;break;
+        case Repair: {
+            const float engine=VEHICLE::GET_VEHICLE_ENGINE_HEALTH(c.target);
+            const float body=VEHICLE::GET_VEHICLE_BODY_HEALTH(c.target);
+            matched=(engine>=990.f && body>=990.f) || (engine>=0.99f && engine<=1.01f && body>=0.99f && body<=1.01f);
+            break;
+        }
         case Flip: matched=ENTITY::GET_ENTITY_UPRIGHT_VALUE(c.target)>.85f;break;
         case Stop: matched=ENTITY::GET_ENTITY_SPEED(c.target)<1.f;break;
         case Boost: matched=ENTITY::GET_ENTITY_SPEED(c.target)>c.destination.x+3.f;break;
@@ -290,6 +293,17 @@ int apply(Id id,int opt,Ped p) {
         if (!nativeExists(0xAF1B44ADE11A2AB3ull) || !nativeExists(0xBADBA0A62170658Bull)) return -6;
         VEHICLE::SET_VEHICLE_ALARM(v,FALSE);
         return observe_vehicle(v);
+    case Refuel:
+        if (!nativeExists(0x27AF2B2CB362AC7Bull)) return -6;
+        vh::invoke<void>(0x27AF2B2CB362AC7Bull, v, 1.0f);
+        break;
+    case Nitro:
+        if (!nativeExists(0xF8D9720AB9633C40ull) || !nativeExists(0xF8608BD96BB7A1E7ull)) return -6;
+        if (opt) {
+            vh::invoke<void>(0xF8D9720AB9633C40ull, v, 0x587B20F4u);
+            vh::invoke<void>(0xF8608BD96BB7A1E7ull, v, 1.0f);
+        }
+        break;
     case Nearest: {
         if (camera_targeted) return -6;
         const auto nearby=VEHICLE::GET_CLOSEST_VEHICLE(ENTITY::GET_ENTITY_COORDS(p,FALSE),50.f,0,70);
@@ -411,6 +425,13 @@ void tick(Ped p) {
             auto v=PED::GET_VEHICLE_PED_IS_USING(p,FALSE);
             if(v.valid())repair(v);
         }
+    }
+    static ULONGLONG lastNitro=0;
+    if(activeOptions[Nitro] && GetTickCount64()-lastNitro>=500){
+        lastNitro=GetTickCount64();
+        auto v=PED::GET_VEHICLE_PED_IS_USING(p,FALSE);
+        if(v.valid() && nativeExists(0xF8608BD96BB7A1E7ull))
+            vh::invoke<void>(0xF8608BD96BB7A1E7ull, v, 1.0f);
     }
 }
 }

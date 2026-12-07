@@ -1,5 +1,6 @@
 #pragma once
 #include <Windows.h>
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <filesystem>
@@ -27,6 +28,7 @@ inline bool allowed(unsigned key) {
 
 struct Preferences {
     bool english=false;
+    int opacity=100;
     std::map<std::string,unsigned,std::less<>> keys;
 
     Preferences() { for (auto control : controls) keys.emplace(control.id,control.key); }
@@ -60,6 +62,12 @@ inline Preferences load(const std::filesystem::path& path) {
         const auto id=line.substr(0,split);
         const auto text=line.substr(split+1);
         if(id=="language") { prefs.english=text=="en"; continue; }
+        if(id=="opacity") {
+            int value=100;
+            const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),value);
+            if(error==std::errc{} && end==text.data()+text.size()) prefs.opacity=std::clamp(value,20,100);
+            continue;
+        }
         if(id.empty() || id.size()>80 || (!prefs.keys.contains(id) && !id.starts_with("action."))) continue;
         unsigned key=0;
         const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),key);
@@ -69,7 +77,7 @@ inline Preferences load(const std::filesystem::path& path) {
     std::array<bool,256> used{};
     for(const auto& [id,key] : prefs.keys) {
         if(!key) continue;
-        if(used[key]) { Preferences defaults; defaults.english=prefs.english; return defaults; }
+        if(used[key]) { Preferences defaults; defaults.english=prefs.english; defaults.opacity=prefs.opacity; return defaults; }
         used[key]=true;
     }
     return prefs;
@@ -84,6 +92,7 @@ inline bool save(const std::filesystem::path& path,const Preferences& prefs) {
     temporary+=L".tmp";
     std::ofstream output(temporary,std::ios::trunc);
     output << "language=" << (prefs.english ? "en" : "tr") << '\n';
+    output << "opacity=" << prefs.opacity << '\n';
     for(const auto& [id,key] : prefs.keys) output << id << '=' << key << '\n';
     output.close();
     if(output && MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) return true;

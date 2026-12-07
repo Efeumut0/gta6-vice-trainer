@@ -88,8 +88,10 @@ void runVitals() {
             }
             if (action == 2 || endless.load()) {
                 const bool restored=restoreStamina(ped);
-                if (!restored) { endless = false; result = -1; }
-                else if (action == 2) result = 2;
+                if (!restored) {
+                    endless = false;
+                    if (action == 2) result = -1;
+                } else if (action == 2) result = 2;
             }
         }
         if (auto type=hand_request.exchange(0); type && ped.valid() &&

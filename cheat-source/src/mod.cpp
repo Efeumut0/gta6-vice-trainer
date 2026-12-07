@@ -349,7 +349,12 @@ void set_wanted(victory_wanted_mode wanted, int direction) {
         return;
     }
     victory_wanted_status wanted_status{};
-    game->wanted_status(&wanted_status);
+    if (game->wanted_status(&wanted_status) != VICTORY_GAME_OK) {
+        if (wanted == VICTORY_WANTED_HIDE_IDENTITY) {
+            set_status(VICTORY_MENU_BAD, "Karakter hazır değil. Kimlik gizleme şu anda ayarlanamıyor");
+            return;
+        }
+    }
     bool skipped = false;
     if (wanted == VICTORY_WANTED_HIDE_IDENTITY && wanted_status.police_engaged) {
         skipped = true;
@@ -556,6 +561,10 @@ std::string weapon_display_name(const victory_weapon_info& weapon) {
 void VICTORY_MOD_CALL weapon_activate(void*) {
     if (!game->available(VICTORY_GAME_FEATURE_WEAPONS)) {
         set_status(VICTORY_MENU_BAD, "Silah verme bu oyun sürümünde kullanılamıyor (6AF783D4)");
+        return;
+    }
+    if (weapon_give_pending || weapon_check_timer > 0.0f) {
+        set_status(VICTORY_MENU_INFO, "Önceki silah işlemi sürüyor");
         return;
     }
     victory_weapon_info weapon{};
