@@ -4,7 +4,7 @@ An in-game trainer for GTA VI with Turkish and English menus, customizable keybo
 
 ## Compatibility
 
-The trainer targets Windows x64 installations using LARP, Darner, or JustCity. Check the [release notes](https://github.com/Efeumut0/gta6-vice-trainer/releases/latest) for supported game builds and launcher test results.
+The trainer targets Windows x64 installations using LARP, Darner, or JustCity. Recent releases are primarily tested on LARP (Xbox Scarlett build 1.0.2.1), while Darner and JustCity use the same mod files. Check the [release notes](https://github.com/Efeumut0/gta6-vice-trainer/releases/latest) for supported game builds and launcher test results.
 
 ## Installation
 
