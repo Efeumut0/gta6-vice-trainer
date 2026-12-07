@@ -28,6 +28,12 @@ class Runner {
     bool manual_=false;
     bool terminal_=false;
     bool history_read_=false;
+    update_feed::Event last_event_{};
+
+    static void clear_zone_identifier(const std::filesystem::path& path) {
+        const auto stream=path.wstring()+L":Zone.Identifier";
+        DeleteFileW(stream.c_str());
+    }
 
     static bool install_resource(HMODULE module,int id,const std::filesystem::path& path) {
         const auto resource=FindResourceW(module,MAKEINTRESOURCEW(id),MAKEINTRESOURCEW(10));
@@ -39,13 +45,19 @@ class Runner {
         std::ifstream installed(path,std::ios::binary);
         std::string existing((std::istreambuf_iterator<char>(installed)),{});
         installed.close();
-        if(existing==content) return true;
+        if(existing==content) {
+            clear_zone_identifier(path);
+            return true;
+        }
         auto stage=path;
         stage+=L".stage";
         std::ofstream output(stage,std::ios::binary|std::ios::trunc);
         output.write(content.data(),static_cast<std::streamsize>(content.size()));
         output.close();
-        if(output && MoveFileExW(stage.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) return true;
+        if(output && MoveFileExW(stage.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) {
+            clear_zone_identifier(path);
+            return true;
+        }
         DeleteFileW(stage.c_str());
         return false;
     }
@@ -60,6 +72,13 @@ public:
         std::filesystem::create_directories(helpers,error);
         if(!error && install_resource(module,201,helpers/L"Update.ps1") &&
             install_resource(module,202,helpers/L"ReleasePublicKey.xml")) {
+            for(const auto& entry : std::filesystem::directory_iterator(helpers,error)) {
+                if(!entry.is_regular_file(error)) continue;
+                const auto name=entry.path().filename().wstring();
+                if(name.starts_with(L"progress-") && name.ends_with(L".log")) {
+                    std::filesystem::remove(entry.path(),error);
+                }
+            }
             first_check_=GetTickCount64()+3000;
         } else {
             folder_.clear();
@@ -69,13 +88,20 @@ public:
     void start(bool manual) {
         if(manual) first_check_=0;
         if(folder_.empty()) { if(manual) menu::show_update({"failed",{},{}},true); return; }
-        if(process_) return;
+        if(process_) {
+            if(manual && !last_event_.phase.empty()) {
+                menu::show_update(last_event_,true);
+            }
+            return;
+        }
         std::error_code error;
         const auto script=folder_ / L"updater" / L"Update.ps1";
         if(!std::filesystem::is_regular_file(script,error)) {
             if(manual) menu::show_update({"failed",{},{}},true);
             return;
         }
+        clear_zone_identifier(script);
+        clear_zone_identifier(folder_ / L"updater" / L"ReleasePublicKey.xml");
         wchar_t system[MAX_PATH];
         const auto length=GetSystemDirectoryW(system,static_cast<UINT>(std::size(system)));
         if(!length || length>=std::size(system)) {
@@ -88,14 +114,23 @@ public:
         feed_=script.parent_path()/(L"progress-"+pid+L"-"+std::to_wstring(GetTickCount64())+L".log");
         constexpr char version[] = TRAINER_VERSION;
         const std::wstring installed(version,version+sizeof(version)-1);
-        auto args=quote(powershell)+L" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "+quote(script)+
+        auto args=quote(powershell)+L" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "+quote(script)+
             L" -InstalledVersion "+installed+L" -StatusPath "+quote(feed_);
         args+=L" -Mode Install -WaitForExit -HostProcessId "+pid+L" -LarpMods "+quote(folder_.parent_path());
 
         STARTUPINFOW startup{};
         startup.cb=sizeof(startup);
         PROCESS_INFORMATION info{};
-        if(!CreateProcessW(powershell.c_str(),args.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&startup,&info)) {
+        const DWORD base_flags=CREATE_NO_WINDOW|CREATE_NEW_PROCESS_GROUP;
+        std::wstring command=args;
+        BOOL created=CreateProcessW(powershell.c_str(),command.data(),nullptr,nullptr,FALSE,
+            base_flags|CREATE_BREAKAWAY_FROM_JOB,nullptr,nullptr,&startup,&info);
+        if(!created) {
+            command=args;
+            created=CreateProcessW(powershell.c_str(),command.data(),nullptr,nullptr,FALSE,
+                base_flags,nullptr,nullptr,&startup,&info);
+        }
+        if(!created) {
             if(manual) menu::show_update({"failed",{},{}},true);
             return;
         }
@@ -105,6 +140,7 @@ public:
         next_poll_=0;
         terminal_=false;
         manual_=manual;
+        last_event_={};
     }
 
     void tick() {
@@ -112,9 +148,15 @@ public:
         const auto now=GetTickCount64();
         if(!history_read_) {
             history_read_=true;
-            const auto history=read_feed(folder_/L"update-history.txt");
-            if(auto installed=update_feed::parse(std::string_view(history).substr(0,history.find('\n'))))
+            const auto history_path=folder_/L"update-history.txt";
+            const auto history=read_feed(history_path);
+            if(auto installed=update_feed::parse(std::string_view(history).substr(0,history.find('\n')))) {
                 menu::show_update(*installed,false);
+                if(installed->to==TRAINER_VERSION) {
+                    std::error_code error;
+                    std::filesystem::remove(history_path,error);
+                }
+            }
         }
         if(first_check_ && now>=first_check_) {
             first_check_=0;
@@ -127,14 +169,20 @@ public:
             const auto event=update_feed::parse(std::string_view(events).substr(cursor_,end-cursor_));
             cursor_=end+1;
             if(!event) continue;
+            last_event_=*event;
             terminal_=event->phase=="current" || event->phase=="available" ||
                 event->phase=="installed" || event->phase=="failed";
             menu::show_update(*event,manual_);
         }
         if(WaitForSingleObject(process_,0)==WAIT_OBJECT_0) {
+            DWORD exit_code=0;
+            GetExitCodeProcess(process_,&exit_code);
             CloseHandle(process_);
             process_=nullptr;
-            if(manual_ && !terminal_) menu::show_update({"failed",{},{}},true);
+            if(!terminal_) {
+                host::log(VICTORY_MOD_LOG_WARNING,("Updater exited unexpectedly (code "+std::to_string(exit_code)+")").c_str());
+                if(manual_) menu::show_update({"failed",{},{}},true);
+            }
             DeleteFileW(feed_.c_str());
         }
     }

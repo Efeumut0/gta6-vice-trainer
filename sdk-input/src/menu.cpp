@@ -642,6 +642,7 @@ void show_update(const update_feed::Event& event,bool manual) {
         update_pending=false;
         notify(VICTORY_MENU_GOOD,(std::string(translate("Trainer güncel"))+" · v"+event.from).c_str());
     } else if(event.phase=="failed") {
+        update_pending=false;
         notify(VICTORY_MENU_BAD,translate("Güncelleme tamamlanamadı"));
     }
 }

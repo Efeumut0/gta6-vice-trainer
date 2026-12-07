@@ -7,9 +7,21 @@ $previousAppData = $env:LOCALAPPDATA
 $env:LOCALAPPDATA = $fixture
 $tamper = $false
 $global:ViceTrainerUpdateTestState = @{ running=$false; waited=$false; status=''; sdk='' }
+$manifest = Get-Content -Raw -LiteralPath (Join-Path $release 'manifest.json') | ConvertFrom-Json
+$global:ViceTrainerUpdateTestState.tag = "v$($manifest.version)"
+function Invoke-RestMethod {
+    param([switch]$UseBasicParsing,[int]$TimeoutSec,[uri]$Uri,[hashtable]$Headers)
+    if ($Uri.Host -ne 'api.github.com' -or $Uri.AbsolutePath -notlike '*/releases/latest' -or $Headers['Cache-Control'] -ne 'no-cache') {
+        throw 'Latest version lookup did not bypass the cached download redirect'
+    }
+    @{ tag_name=$global:ViceTrainerUpdateTestState.tag; draft=$false; prerelease=$false }
+}
 function Invoke-WebRequest {
     param([switch]$UseBasicParsing,[int]$TimeoutSec,[uri]$Uri,[string]$OutFile)
     $name = [IO.Path]::GetFileName($Uri.LocalPath)
+    if ($Uri.AbsolutePath -notlike "*/releases/download/$($global:ViceTrainerUpdateTestState.tag)/*") {
+        throw 'Asset was not pinned to the selected release tag'
+    }
     if ($name.EndsWith('.zip') -and $global:ViceTrainerUpdateTestState.noDownload) {
         throw 'The current version tried to download its ZIP'
     }
@@ -55,8 +67,15 @@ try {
         if ($_.Exception.Message -ne 'Release signature validation failed.') { throw }
     }
     $tamper = $false
+    $global:ViceTrainerUpdateTestState.tag = 'v99.0.0'
+    try {
+        & $update -InstalledVersion '0.0.0'
+        throw 'Signed manifest from a different tag was accepted'
+    } catch {
+        if ($_.Exception.Message -ne 'The signed manifest does not match the selected release tag.') { throw }
+    }
+    $global:ViceTrainerUpdateTestState.tag = "v$($manifest.version)"
     $backup = Join-Path $fixture 'backups'
-    $manifest = Get-Content -Raw -LiteralPath (Join-Path $release 'manifest.json') | ConvertFrom-Json
     $status = Join-Path $fixture 'events.txt'
     $global:ViceTrainerUpdateTestState.status = $status
     $global:ViceTrainerUpdateTestState.sdk = Join-Path $roots[2] 'gta6-mod-sdk.dll'

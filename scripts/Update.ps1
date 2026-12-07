@@ -8,7 +8,12 @@ param(
     [string]$StatusPath
 )
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+} catch {}
 $origin = 'https://github.com/Efeumut0/gta6-vice-trainer/releases'
+$latestApi = 'https://api.github.com/repos/Efeumut0/gta6-vice-trainer/releases/latest'
 $assets = @(
     'gta6-mod-sdk.dll',
     'PlayerVitals.dll',
@@ -30,7 +35,7 @@ function Write-UpdateEvent([string]$Phase,[string]$From = '',[string]$To = '') {
 }
 
 function Get-RunningGame {
-    $processes = @(Get-Process -Name 'larp','darner','justcity','game_scarlett_master' -ErrorAction SilentlyContinue)
+    $processes = @(Get-Process -Name 'game_scarlett_master' -ErrorAction SilentlyContinue)
     if ($HostProcessId -gt 0) {
         $processes += @(Get-Process -Id $HostProcessId -ErrorAction SilentlyContinue)
     }
@@ -41,11 +46,48 @@ function Assert-GameClosed {
     param([switch]$NoWait)
     $running = @(Get-RunningGame)
     if ($WaitForExit -and -not $NoWait -and $running.Count) {
-        Write-Host 'Waiting for the game and launchers to close.'
-        foreach ($process in $running) { $process.WaitForExit() }
+        Write-Host 'Waiting for the game to close.'
+        foreach ($process in $running) {
+            try {
+                if (-not $process.HasExited) { $process.WaitForExit() }
+            } catch {}
+        }
         $running = @(Get-RunningGame)
     }
-    if ($running.Count) { throw 'Close the game and launchers before installing.' }
+    if ($running.Count) { throw 'Close the game before installing.' }
+}
+
+function Get-LatestTag {
+    try {
+        $latest = Invoke-RestMethod -UseBasicParsing -TimeoutSec 15 -Uri $latestApi -Headers @{
+            'Cache-Control' = 'no-cache'
+            'Pragma' = 'no-cache'
+            'Accept' = 'application/vnd.github+json'
+            'User-Agent' = 'GTA6ViceTrainer-Updater'
+        }
+        $tag = [string]$latest.tag_name
+        if ($latest.draft -or $latest.prerelease -or $tag -notmatch '^v\d+\.\d+\.\d+$') {
+            throw 'GitHub did not return a supported stable release tag.'
+        }
+        return $tag
+    } catch {
+        if ($_.Exception.Message -eq 'GitHub did not return a supported stable release tag.') { throw }
+        $request = [Net.HttpWebRequest]::Create("$origin/latest")
+        $request.Method = 'HEAD'
+        $request.AllowAutoRedirect = $false
+        $request.Timeout = 15000
+        $request.UserAgent = 'GTA6ViceTrainer-Updater'
+        $response = $request.GetResponse()
+        try {
+            $location = [string]$response.Headers['Location']
+            if ($location -match '/releases/tag/(v\d+\.\d+\.\d+)$') {
+                return $Matches[1]
+            }
+        } finally {
+            $response.Close()
+        }
+        throw
+    }
 }
 
 function Get-Sha256([string]$Path) {
@@ -93,8 +135,10 @@ try {
     }
     $manifestPath = Join-Path $scratch 'manifest.json'
     $signaturePath = Join-Path $scratch 'manifest.sig'
-    Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -Uri "$origin/latest/download/manifest.json" -OutFile $manifestPath
-    Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -Uri "$origin/latest/download/manifest.sig" -OutFile $signaturePath
+    $tag = Get-LatestTag
+    $assetsUrl = "$origin/download/$tag"
+    Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -Uri "$assetsUrl/manifest.json" -OutFile $manifestPath
+    Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -Uri "$assetsUrl/manifest.sig" -OutFile $signaturePath
     $rsa = [Security.Cryptography.RSACryptoServiceProvider]::new()
     try {
         $rsa.PersistKeyInCsp = $false
@@ -108,6 +152,7 @@ try {
     if ($manifest.schema -ne 1 -or $manifest.platform -ne 'windows-x64' -or $manifest.game_build -ne 1794606036 -or
         $manifest.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Unsupported release manifest.' }
     $version = [version]$manifest.version
+    if ("v$version" -cne $tag) { throw 'The signed manifest does not match the selected release tag.' }
     $nextVersion = $version.ToString()
     $expectedName = "GTA6ViceTrainer-v$version-win-x64.zip"
     if ($manifest.archive -cne $expectedName -or $manifest.url -cne "$origin/download/v$version/$expectedName" -or
@@ -220,6 +265,10 @@ try {
         throw
     }
 } catch {
+    try {
+        $errorLog = Join-Path $PSScriptRoot 'last-error.txt'
+        Set-Content -LiteralPath $errorLog -Encoding UTF8 -Value ("$(Get-Date -Format 'o') | $($_.Exception.Message)")
+    } catch {}
     Write-UpdateEvent failed $previousVersion $nextVersion
     throw
 } finally {
