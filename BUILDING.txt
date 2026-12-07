@@ -1,0 +1,2 @@
+Windows x64 with Visual Studio 2022, CMake 3.24+, PowerShell, Git and Python 3.
+Run: pwsh -File scripts/build.ps1

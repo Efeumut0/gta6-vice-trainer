@@ -1,0 +1,165 @@
+#include <windows.h>
+#include "../sdk-input/include/victory_mod_sdk.h"
+#include <cstdio>
+#include <cstring>
+#include <cstdlib>
+#include <vector>
+#include <string>
+#include <limits>
+static std::vector<victory_menu_item> rows;
+static victory_menu_api menu{};
+static victory_game_api game{};
+static victory_wanted_status wanted{};
+static victory_wanted_mode mode=VICTORY_WANTED_HIDE_IDENTITY;
+static std::string message;
+static uint32_t catalogType = 42;
+static const char* catalogName="Shotgun";
+static uint32_t hour=23, minute=45;
+static victory_vec3 position{1,2,3};
+static void require(bool ok){if(!ok) std::exit(1);}
+static auto& find(const char* label){
+    for(auto& r:rows)if(!std::strcmp(r.label,label))return r;
+    std::exit(2);
+}
+static void activate(const char* label){auto& r=find(label); r.on_activate(r.user);}
+int wmain(int argc,wchar_t** argv){
+    require(argc==2);
+    auto dll=LoadLibraryW(argv[1]);require(dll!=nullptr);
+    auto query=reinterpret_cast<victory_mod_query_fn>(GetProcAddress(dll,"victory_mod_query"));require(query!=nullptr);
+    require(std::strcmp(query()->name,"GTA 6 Vice Trainer")==0);
+    victory_mod_host_api host{};host.struct_size=sizeof(host);
+    host.game=[]()->const victory_game_api*{return &game;};
+    host.menu=[]()->const victory_menu_api*{return &menu;};
+    host.log=[](victory_mod_log_level,const char*){};
+    menu.add_info=[](void(*)(void*,char*,size_t),void*){return 1;};
+    menu.add_item=[](const victory_menu_item* r){rows.push_back(*r);return 1;};
+    menu.set_status=[](victory_menu_tone,const char* msg){message=msg;};
+    menu.is_open=[](){return 0;};
+    game.player_position=[](victory_vec3* v){*v=position;return VICTORY_GAME_OK;};
+    game.teleport_player=[](const victory_vec3* v){position=*v;return VICTORY_GAME_OK;};
+    game.world_time=[](uint32_t* h,uint32_t* m){*h=hour;if(m)*m=minute;return VICTORY_GAME_OK;};
+    game.set_world_time=[](uint32_t h,uint32_t m){hour=h;minute=m;return VICTORY_GAME_OK;};
+    game.wanted_mode=[](){return mode;};
+    game.set_wanted_mode=[](victory_wanted_mode next){mode=next;return VICTORY_GAME_OK;};
+    game.wanted_status=[](victory_wanted_status* out){*out=wanted;return VICTORY_GAME_OK;};
+    game.available=[](victory_game_feature){return 1;};
+    game.weapon_count=[](){return uint32_t{1};};
+    game.weapon_info=[](uint32_t,victory_weapon_info* out){
+        out->type=catalogType;strcpy_s(out->name,catalogName);return VICTORY_GAME_OK;
+    };
+    query()->on_load(&host);
+    auto& weapon=find("Silah ver");
+    char value[128]{};
+    for(auto pair: {std::pair{"Shotgun","Av tüfeği"}, {"Deever Tech DSG","Deever Tech DSG"},
+                    {"Pipe","Boru"}, {"Model X (Pistol)","Model X (Tabanca)"}}){
+        catalogName=pair.first;weapon.value(weapon.user,value,sizeof(value));
+        require(std::string(value)=="<  "+std::string(pair.second)+"  (1/1)  >");
+    }
+    for (auto entry : {std::pair{0xDC972F17u,"Boru anahtarı (A)"},
+                       {0x2ADA4BA0u,"Boru anahtarı (B)"}, {0x5DDF8E20u,"Güdümlü roketatar"}}) {
+        catalogType = entry.first;
+        catalogName = catalogType == 0x5DDF8E20u ? "Silah 5DDF8E20" : "Pipe Wrench";
+        weapon.value(weapon.user,value,sizeof(value));
+        require(std::string(value) == "<  "+std::string(entry.second)+"  (1/1)  >");
+    }
+    for (uint32_t type : {0xCD41EFD4u,0xA120AF7Bu,0x7834603Fu,0x57DF654Fu}) {
+        catalogType=type;
+        char fallback[24]{};
+        std::snprintf(fallback,sizeof(fallback),"Silah %08X",type);
+        catalogName=fallback;
+        weapon.value(weapon.user,value,sizeof(value));
+        require(std::string(value)=="<  Adı bilinmeyen silah  (1/1)  >");
+    }
+    catalogName="Shotgun";
+    auto& cat=find("Kategori");
+    for(int count:{6,16,3,12}){
+        cat.on_activate(cat.user);
+        int shown=0;for(const auto& r:rows)if(r.visible && r.visible(r.user))++shown;
+        require(shown==count);
+    }
+    cat.on_activate(cat.user);
+    activate("Konumu kaydet");
+    position={4,5,6};
+    auto& save=find("Konumu kaydet");save.on_adjust(save.user,1,0,0);activate("Konumu kaydet");
+    save.on_adjust(save.user,-1,0,0);activate("Kayıtlı konuma git");require(position.z==3);
+    activate("Işınlanmayı geri al");require(position.z==6);
+    activate("Skyfall");require(position.z==106);
+    activate("Işınlanmayı geri al");require(position.z==6);
+    activate("Yukarı ışınlan");require(position.z==31);
+    position.x=std::numeric_limits<float>::quiet_NaN();
+    activate("Konumu kaydet");
+    position={4,5,6};
+    activate("Kayıtlı konuma git");
+    require(position.x==1 && position.z==3);
+    activate("Saati ileri veya geri al");require(hour==0 && minute==45);
+    activate("Günün vakti");require(hour==6 && minute==0);
+    wanted.level=4;wanted.police_engaged=1;activate("Aranma seviyesini ayarla");require(mode==VICTORY_WANTED_NEVER);
+    victory_mod_frame frame{};
+    query()->on_frame(&frame);require(mode==VICTORY_WANTED_NEVER);
+    wanted={};
+    query()->on_frame(&frame);require(mode==VICTORY_WANTED_HIDE_IDENTITY && message=="Kovalamaca bitti: 0 yıldız");
+    auto& stars=find("Aranma seviyesini ayarla");stars.on_adjust(stars.user,1,0,0);wanted.level=4;
+    activate("Aranma seviyesini ayarla");require(mode==VICTORY_WANTED_NEVER);
+    wanted={};query()->on_frame(&frame);
+    require(mode==VICTORY_WANTED_HIDE_IDENTITY && message.find("1 yıldız istenemedi")!=std::string::npos);
+    catalogType = 0x25EAE03C;
+    catalogName = "Sticky Bomb";
+    weapon.value(weapon.user, value, sizeof(value));
+    require(std::string(value) == "<  Yapışkan bomba  (1/1)  >");
+    game.give_weapon = [](uint32_t type, uint32_t rounds) {
+        require(type == 0x25EAE03C && rounds == 500);
+        return VICTORY_GAME_PENDING;
+    };
+    activate("Silah ver");
+    require(message == "Yapışkan bomba veriliyor...");
+    game.give_weapon_result=[](uint32_t*) { return VICTORY_GAME_OK; };
+    game.weapon_equipped=[](uint32_t type) { require(type==0x25EAE03C); return 0; };
+    query()->on_frame(&frame);
+    frame.delta_seconds=2.1f;
+    query()->on_frame(&frame);
+    require(message=="Yapışkan bomba: verme isteği işlendi, kuşanma doğrulanamadı");
+    activate("Silah ver");
+    require(message=="Yapışkan bomba veriliyor...");
+    game.struct_size=sizeof(game);
+    game.find_item=[](const char* name,uint32_t*) {
+        require(std::string(name)=="Adrenaline");
+        return VICTORY_GAME_INVALID_ARGUMENT;
+    };
+    auto& supply=find("Eşya ver");
+    supply.on_adjust(supply.user,1,0,0);
+    supply.value(supply.user,value,sizeof(value));
+    require(std::string(value)=="< Adrenalin >");
+    game.give_weapon_result=[](uint32_t*) { return VICTORY_GAME_PENDING; };
+    activate("Eşya ver");
+    query()->on_frame(&frame);
+    require(message=="Adrenalin bu adla katalogda bulunamadı");
+    static int teleports=0;
+    game.waypoint=[](victory_vec3* out){*out={100,200,10};return VICTORY_GAME_OK;};
+    game.teleport_player=[](const victory_vec3*){++teleports;return VICTORY_GAME_OK;};
+    activate("İşaretli noktaya ışınlan");
+    require(teleports==1 && message=="Işınlanma gönderildi. Varış kontrol ediliyor");
+    activate("İşaretli noktaya ışınlan");
+    require(teleports==1);
+    position={100,200,10};
+    frame.delta_seconds=0.2f;
+    query()->on_frame(&frame);
+    require(message.find("İşaretli noktaya ulaştın")!=std::string::npos);
+    frame.delta_seconds=5.f;
+    query()->on_frame(&frame);
+    activate("İşaretli noktaya ışınlan");
+    require(teleports==1 && message=="Zaten harita işaretinin yakınındasın");
+    static int focus=0;
+    game.focus_lock_state=[](){return focus;};
+    game.set_focus_lock=[](int enabled){focus=enabled;return 1;};
+    auto& focus_row=find("Sınırsız odak");
+    focus_row.value(focus_row.user,value,sizeof(value));
+    require(std::string(value)=="KAPALI");
+    activate("Sınırsız odak");
+    focus_row.value(focus_row.user,value,sizeof(value));
+    require(focus==1 && std::string(value)=="AÇIK");
+    activate("Sınırsız odak");
+    require(focus==0);
+    activate("Odağı yenile");
+    require(message=="Odak yenileme bu oturumda hazır değil");
+    std::printf("Installed menü passed category, save slot, Skyfall and undo checks (%zu registered rows)\n",rows.size());
+}

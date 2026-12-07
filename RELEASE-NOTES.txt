@@ -1,0 +1,15 @@
+Windows x64. Use the ZIP named GTA6ViceTrainer-v0.13.0-win-x64.zip for installation.
+
+- GTA 6 Vice Trainer branding and a draggable F5 overlay that keeps its
+  position until the game closes.
+- Keyboard and mouse controls, including Q/E category switching.
+- Vehicle actions can use a camera-selected target, with separate door lock,
+  ignition, alarm activity, and tracker indicators.
+- Owner-reported gameplay tests passed on LARP and on locally installed
+  Darner and JustCity builds. This release targets game build 1.0.2.1.
+- The package includes Update.ps1 for verifying and installing signed releases
+  after the game closes. The updater starts from PowerShell.
+
+Close the game and launcher before copying files. If upgrading an old
+installation, back up and remove gta6-mod-sdk/CheatMenuMod.dll first.
+See INSTALL.txt in the archive. The release contains mod files and licenses.

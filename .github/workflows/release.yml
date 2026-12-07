@@ -1,0 +1,53 @@
+name: Build and publish trainer
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build and test
+        shell: pwsh
+        run: ./scripts/build.ps1
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build, test and package
+        shell: pwsh
+        run: |
+          ./scripts/build.ps1
+          python ./scripts/package.py $env:GITHUB_REF_NAME --repository $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Sign and verify the release manifest
+        shell: pwsh
+        env:
+          TRAINER_RELEASE_KEY: ${{ secrets.TRAINER_RELEASE_KEY }}
+        run: |
+          ./scripts/sign.ps1
+          ./scripts/verify-release.ps1
+      - name: Publish release ZIP and manifest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME "dist/GTA6ViceTrainer-$env:GITHUB_REF_NAME-win-x64.zip" dist/manifest.json dist/manifest.sig --verify-tag --title "GTA 6 Vice Trainer $env:GITHUB_REF_NAME" --notes-file RELEASE-NOTES.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -1,0 +1,19 @@
+GTA 6 Vice Trainer
+
+Requirements
+Windows x64, game build Xbox Scarlett 1.0.2.1 (6AF783D4), and a supported launcher.
+
+Installation
+1. Close the game and launcher.
+2. If upgrading an older installation, back up and remove
+   gta6-mod-sdk\CheatMenuMod.dll from the destination mods directory.
+3. Copy the contents of the package's mods directory into your launcher's mods directory.
+
+LARP       <game directory>\Larp\mods
+Darner     %LOCALAPPDATA%\darner\mods
+JustCity   %LOCALAPPDATA%\JustCity\mods
+
+The trainer is installed as gta6-mod-sdk\GTA6ViceTrainer.dll.
+Press F5 to open it. Drag the title bar to move the panel.
+
+Documentation: https://github.com/Efeumut0/gta6-vice-trainer

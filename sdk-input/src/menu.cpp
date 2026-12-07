@@ -1,0 +1,642 @@
+// The SDK's in-game menu. Mods add rows (victory_menu_api); the panel, the keys and the status
+// line live here. Everything runs on the thread that renders the frame, with the mods' callbacks.
+#include "host.h"
+
+#include <Windows.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace menu {
+namespace {
+
+struct Item {
+    void* owner = nullptr;
+    std::string owner_name; // upper case, the panel's title while one mod owns every row
+    std::string label;
+    std::string description;
+    victory_menu_item callbacks{};
+};
+
+struct Info {
+    void* owner = nullptr;
+    void(VICTORY_MOD_CALL* text)(void* user, char* out, size_t size) = nullptr;
+    void* user = nullptr;
+};
+
+struct Notice {
+    victory_menu_tone tone = VICTORY_MENU_INFO;
+    std::string text;
+    float left = 0.0f;
+};
+
+std::vector<Item> items;
+std::vector<Info> infos;
+std::vector<Notice> notices;
+uint32_t generation = 0; // bumped whenever items or infos change
+
+void* current_owner = nullptr;
+std::string current_name;
+bool several_owners = false;
+
+bool open = false;
+size_t selected = 0;
+float panel_width_floor = 0.0f; // the panel only grows while it is open
+
+std::string status = "Hazır";
+victory_menu_tone status_tone = VICTORY_MENU_INFO;
+float status_age = 1.0f;
+
+struct Repeat { float timer{}; int direction{}; };
+Repeat horizontal, vertical;
+struct Hit {
+    float x, y, w, h;
+    size_t item;
+    enum Kind { Activate, Adjust, Tab, Close, Drag } kind;
+    int argument;
+    bool contains(float px, float py) const {
+        return px >= x && py >= y && px < x+w && py < y+h;
+    }
+};
+std::vector<Hit> targets;
+uint32_t hit_generation{}, hit_width{}, hit_height{};
+float pointer_x=-1, pointer_y=-1;
+bool pointer_click=false, pointer_down=false;
+int wheel_steps=0;
+struct PanelPosition {
+    float x=0, y=0;
+    float grab_x=0, grab_y=0;
+    bool placed=false, dragging=false;
+} panel_position;
+
+constexpr float title_size = 30.0f;
+constexpr float info_size = 19.0f;
+constexpr float row_size = 24.0f;
+constexpr float row_height = 38.0f;
+constexpr float description_size = 17.0f;
+constexpr float padding = 28.0f;
+constexpr float notice_seconds = 6.0f;
+const char* const hint = "Yukarı/aşağı: seç   Sağ/sol: değiştir (Shift: büyük adım)   Enter: uygula   F5: kapat";
+
+uint32_t tone_color(victory_menu_tone tone) {
+    return tone == VICTORY_MENU_GOOD ? 0x86EFACFF : (tone == VICTORY_MENU_BAD ? 0xFCA5A5FF : 0xFDE68AFF);
+}
+
+void draw_text(const victory_mod_frame* frame, float x, float y, float size, uint32_t color, const char* text) {
+    frame->draw_text(x, y, size, color, text);
+}
+
+float text_width(const victory_mod_frame* frame, float size, const char* text) {
+    float width = 0.0f;
+    float height = 0.0f;
+    frame->measure_text(size, text, &width, &height);
+    return width;
+}
+
+// Calls into a mod. A fault drops everything that mod added instead of being hit again.
+enum class call { activate, adjust, value, describe, visible, info };
+
+struct call_arguments {
+    int direction = 0;
+    int large = 0;
+    int repeat = 0;
+    char* out = nullptr;
+    size_t size = 0;
+    const char* text = nullptr; // result of describe
+    int visible = 1;            // result of visible
+    void(VICTORY_MOD_CALL* info)(void*, char*, size_t) = nullptr;
+};
+
+bool guarded_call(call kind, const victory_menu_item* callbacks, void* user, call_arguments* arguments) {
+    __try {
+        switch (kind) {
+        case call::activate:
+            callbacks->on_activate(user);
+            break;
+        case call::adjust:
+            callbacks->on_adjust(user, arguments->direction, arguments->large, arguments->repeat);
+            break;
+        case call::value:
+            callbacks->value(user, arguments->out, arguments->size);
+            break;
+        case call::describe:
+            arguments->text = callbacks->describe(user);
+            break;
+        case call::visible:
+            arguments->visible = callbacks->visible(user);
+            break;
+        case call::info:
+            arguments->info(user, arguments->out, arguments->size);
+            break;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void* faulted_owner = nullptr;
+
+bool call_mod(void* owner, call kind, const victory_menu_item* callbacks, void* user, call_arguments* arguments) {
+    host::enter_mod(owner);
+    const bool ok = guarded_call(kind, callbacks, user, arguments);
+    host::leave_mod();
+    if (!ok) {
+        faulted_owner = owner;
+    }
+    return ok;
+}
+
+void recount_owners() {
+    several_owners = std::ranges::any_of(items, [](const Item& item) { return item.owner != items.front().owner; });
+}
+
+// Left/Right with hold-to-repeat. Returns the direction; *repeat says whether it is a held key.
+int axis_input(const victory_mod_frame* frame, Repeat& state, int negative, int positive, bool* repeat) {
+    *repeat = false;
+    int direction = 0;
+    if (frame->key_pressed(negative)) {
+        direction = -1;
+    } else if (frame->key_pressed(positive)) {
+        direction = 1;
+    }
+    if (direction != 0) {
+        state.direction = direction;
+        state.timer = 0.4f;
+        return direction;
+    }
+    const int held = frame->key_down(negative) ? -1 : (frame->key_down(positive) ? 1 : 0);
+    if (held == 0 || held != state.direction) {
+        state.direction = 0;
+        return 0;
+    }
+    state.timer -= frame->delta_seconds;
+    if (state.timer > 0.0f) {
+        return 0;
+    }
+    state.timer = 0.06f;
+    *repeat = true;
+    return held;
+}
+
+void draw_notices(const victory_mod_frame* frame) {
+    float y = 24.0f;
+    for (auto& notice : notices) {
+        notice.left -= frame->delta_seconds;
+        draw_text(frame, 24.0f, y, 22.0f, notice.tone == VICTORY_MENU_GOOD ? 0x76E6A7FF : tone_color(notice.tone),
+            notice.text.c_str());
+        y += 30.0f;
+    }
+    std::erase_if(notices, [](const Notice& notice) { return notice.left <= 0.0f; });
+}
+
+struct Row {
+    size_t item = 0;
+    char value[256]{};
+};
+
+void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, const std::vector<std::string>& info_lines,
+    const char* description) {
+    targets.clear();
+    hit_generation=generation; hit_width=frame->width; hit_height=frame->height;
+    const char* title = several_owners ? "MODLAR" : items.front().owner_name.c_str();
+    const float height = static_cast<float>(frame->height);
+    const bool portrait = height >= 400.f;
+    const float preferredWidth = std::clamp(frame->width * 0.52f, 450.f, 640.f);
+    const float widthLimit = portrait ? (std::min)(preferredWidth, (height - 20.f) * .77f) : 420.f;
+    const float width = (std::min)(widthLimit,static_cast<float>(frame->width)-20.f);
+    if (width < 100.f || height < 100.f || selected >= rows.size()) return;
+    const bool spacious = width >= 360.f && height >= 460.f;
+    const float pad = spacious ? 22.f : 12.f;
+    const float step = spacious ? 35.f : 26.f;
+    const float value_size = spacious ? 20.f : 16.f;
+    const float name_size = spacious ? 21.f : 17.f;
+    const float room = width - 2*pad;
+    const bool details = height >= 240.f;
+    const size_t info_count = height >= 400.f ? (std::min)(size_t{2}, info_lines.size()) : 0;
+    const float header = spacious ? 66.f : 39.f;
+    const float footerHeight = (portrait ? 36.f : 21.f) + (details ? 58.f : 0.f) + 19.f*info_count;
+    const auto& strip=items[rows.front().item].callbacks;
+    const bool tabs=strip.tab_count && strip.tab_names && strip.active_tab;
+    const size_t begin=tabs ? 1 : 0;
+    const float tabsHeight=tabs ? (spacious ? 39.f : 27.f) : 0.f;
+    const float fixed = header + tabsHeight + footerHeight;
+    const auto& current = rows[selected];
+    const float selected_width = text_width(frame,value_size,current.value);
+    std::vector<std::string> lines;
+    const float selectedRoom=room-(items[current.item].callbacks.on_adjust ? 54.f : 0.f);
+    if ((!tabs || selected!=0) && selected_width > 0 && selected_width + 14 + text_width(frame,name_size,items[current.item].label.c_str()) > selectedRoom) {
+        std::string rest = current.value;
+        while (!rest.empty()) {
+            size_t end=0, space=0;
+            while (end < rest.size()) {
+                size_t next=end+1;
+                while(next<rest.size() && (static_cast<unsigned char>(rest[next])&0xc0)==0x80) ++next;
+                if(end && text_width(frame,value_size,rest.substr(0,next).c_str())>selectedRoom) break;
+                if(rest[end]==' ') space=end;
+                end=next;
+            }
+            if(end<rest.size() && space) end=space;
+            lines.push_back(rest.substr(0,end));
+            rest.erase(0,end);
+            rest.erase(0,rest.find_first_not_of(' '));
+        }
+    }
+    const float line_height=value_size+5;
+    const size_t line_limit=static_cast<size_t>((std::max)(0.f,std::floor((height-fixed-step-12)/line_height)));
+    if(lines.size()>line_limit) lines.resize(line_limit);
+    const float extra = line_height*lines.size();
+    const size_t capacity = static_cast<size_t>(std::clamp(std::floor((height-fixed-extra-12.f)/step),1.f,12.f));
+    const size_t count = (std::min)(capacity, rows.size()-begin);
+    static size_t first = 0;
+    first = std::clamp(first, begin, rows.size() - count);
+    if (selected >= begin && selected < first) first = selected;
+    if (count && selected >= first + count) first = selected + 1 - count;
+    const float panel_h = (std::max)(portrait ? width*1.28f : 0.f, fixed + step * count + extra);
+    const float rowGap = count && spacious ? (std::min)(12.f,(panel_h-fixed-extra-count*step)/count) : 0.f;
+    const float rowPitch = step + rowGap;
+    const float max_x = std::max(0.f,frame->width-width);
+    const float max_y = std::max(0.f,height-panel_h);
+    const float left = std::floor(panel_position.placed ? std::clamp(panel_position.x,0.f,max_x) : max_x/2.f);
+    const float top = std::floor(panel_position.placed ? std::clamp(panel_position.y,0.f,max_y) : max_y/2.f);
+    const float x = left + pad, right = left + width - pad;
+    auto fit = [&](std::string value, float px, float room) {
+        if (text_width(frame, px, value.c_str()) <= room) return value;
+        while (!value.empty()) {
+            size_t cut = value.size() - 1;
+            while (cut && (static_cast<unsigned char>(value[cut]) & 0xc0) == 0x80) --cut;
+            value.resize(cut);
+            if (text_width(frame, px, (value + "...").c_str()) <= room) return value + "...";
+        }
+        return std::string{};
+    };
+    constexpr uint32_t surface=0x101E2AFF, headerInk=0x183746FF;
+    constexpr uint32_t shell=0xFFF1DAFF, lagoon=0x78D5CCFF, coral=0xFFAB88FF;
+    frame->draw_rect(left,top,width,panel_h,surface);
+    frame->draw_rect(left,top,width,header-4,headerInk);
+    const float unit=spacious ? 3.f : 2.f;
+    const float center=x+6*unit, horizon=top+(header-4)/2.f;
+    constexpr int slices[]={5,9,11,12,11};
+    for(int i=0;i<5;++i) {
+        float length=slices[i]*unit;
+        frame->draw_rect(center-length/2,horizon+(i-2)*unit*1.5f,length,unit,i<3?coral:lagoon);
+    }
+    char index[40];
+    std::snprintf(index,sizeof(index),"%zu / %zu",selected+1,rows.size());
+    targets.push_back({left,top,width,header-4,0,Hit::Drag,0});
+    targets.push_back({right-22,top,32,header,0,Hit::Close,0});
+    draw_text(frame,right-15,horizon-10,18,shell,"×");
+    const float iw=text_width(frame,15,index);
+    const float titleX=center+8*unit, titleSize=spacious ? 32.f : 21.f;
+    draw_text(frame,titleX,horizon-titleSize/2,titleSize,shell,fit(title,titleSize,right-titleX-iw-45).c_str());
+    draw_text(frame,right-iw-32,horizon-8,15,lagoon,index);
+    float y=top+header;
+    if(tabs) {
+        const float cell=(width-10)/strip.tab_count;
+        for(uint32_t t=0;t<strip.tab_count;++t) {
+            const float tx=left+5+t*cell;
+            Hit hit{tx,y,cell,tabsHeight,rows.front().item,Hit::Tab,static_cast<int>(t)};
+            targets.push_back(hit);
+            const bool active=*strip.active_tab==static_cast<int>(t);
+            frame->draw_rect(tx,y,cell-2,tabsHeight-4,active ? 0x28535EFF : (hit.contains(pointer_x,pointer_y) ? headerInk : 0x172E39FF));
+            if(active)frame->draw_rect(tx,y+tabsHeight-6,cell-2,2,selected==0 ? coral : lagoon);
+            float size=spacious ? 16.f : 13.f;
+            const char* name=strip.tab_names[t];
+            const float measured=text_width(frame,size,name);
+            if(measured>cell-6)size*= (cell-6)/measured;
+            draw_text(frame,tx+(cell-text_width(frame,size,name))/2,y+(tabsHeight-4-size)/2,size,active ? shell : lagoon,name);
+        }
+        y+=tabsHeight;
+    }
+    for(size_t i=first;i<first+count;++i) {
+        const bool mark=i==selected;
+        Hit rowHit{left+5,y-2,width-10,rowPitch+(mark ? extra : 0),rows[i].item,Hit::Activate,0};
+        targets.push_back(rowHit);
+        if(!mark && rowHit.contains(pointer_x,pointer_y))
+            frame->draw_rect(rowHit.x,rowHit.y,rowHit.w,rowHit.h-1,headerInk);
+        if(mark) {
+            frame->draw_rect(left+5,y-2,width-10,rowPitch+extra-1,0x234953FF);
+            frame->draw_rect(left+5,y-2,3,rowPitch+extra-1,coral);
+        }
+        const auto& label=items[rows[i].item].label;
+        const float label_width=text_width(frame,name_size,label.c_str());
+        const bool adjustable=items[rows[i].item].callbacks.on_adjust!=nullptr;
+        const float rowRoom=room-(adjustable ? 54.f : 0.f);
+        const float valueRight=x+rowRoom;
+        if(adjustable) {
+            for(int dir : {-1,1}) {
+                const float bx=right-(dir<0 ? 48.f : 23.f);
+                Hit button{bx,y-2,23,rowPitch,rows[i].item,Hit::Adjust,dir};
+                targets.push_back(button);
+                frame->draw_rect(bx,y,23,rowPitch-5,button.contains(pointer_x,pointer_y) ? 0x366270FF : headerInk);
+                draw_text(frame,bx+6,y+(rowPitch-19)/2,15,lagoon,dir<0 ? "−" : "+");
+            }
+        }
+        const float value_room=rowRoom-(std::min)(label_width,room*.38f)-14;
+        const bool stacked=mark && !lines.empty();
+        const auto val=stacked ? std::string{} : fit(rows[i].value,value_size,value_room);
+        const float vw=text_width(frame,value_size,val.c_str());
+        const auto name=fit(label,name_size,vw ? rowRoom-vw-14 : rowRoom);
+        draw_text(frame,x,y+rowGap/2,name_size,mark ? shell : 0xDCE8EBFF,name.c_str());
+        if(!val.empty())draw_text(frame,valueRight-vw,y+rowGap/2,value_size,lagoon,val.c_str());
+        if(stacked) {
+            for(size_t n=0;n<lines.size();++n) {
+                const float lw=text_width(frame,value_size,lines[n].c_str());
+                draw_text(frame,valueRight-lw,y+rowGap/2+step+n*line_height,value_size,lagoon,lines[n].c_str());
+            }
+            y+=extra;
+        }
+        y+=rowPitch;
+    }
+    if(count && count < rows.size()-begin) {
+        const float track=count*rowPitch+extra-3;
+        const float thumb=track*count/(rows.size()-begin);
+        frame->draw_rect(left+width-3,top+header+tabsHeight+(first-begin)*(track-thumb)/(rows.size()-begin-count),2,thumb,lagoon);
+    }
+    const float footer=top+panel_h-footerHeight;
+    frame->draw_rect(left,footer,width,footerHeight,0x172E39FF);
+    y=footer+(portrait ? 8.f : 3.f);
+    if(details) {
+        std::string rest=description;
+        auto firstLine=fit(rest,15,room);
+        if(portrait && firstLine!=rest && firstLine.size()>3) {
+            size_t split=firstLine.rfind(' ',firstLine.size()-3);
+            if(split!=std::string::npos && split>0) {
+                draw_text(frame,x,y,15,0xCBD5E1FF,rest.substr(0,split).c_str());
+                rest.erase(0,split+1);y+=18;
+            }
+        }
+        draw_text(frame,x,y,15,0xCBD5E1FF,fit(rest,15,room).c_str());y+=20;
+    }
+    if(status!="Hazır" || !details) {
+        draw_text(frame,x,y,14,tone_color(status_tone),fit(status,14,room).c_str());y+=18;
+    }
+    for(size_t i=0;i<info_count;++i){
+        draw_text(frame,x,y,14,0xA7B0C0FF,fit(info_lines[i],14,room).c_str());y+=18;
+    }
+    if(details)draw_text(frame,x,top+panel_h-20,14,0xA7B0C0FF,
+        fit("Q/E Sekme   ↑↓ Seç   ←→ Ayarla   Enter Uygula",14,room).c_str());
+}
+
+int VICTORY_MOD_CALL api_add_item(const victory_menu_item* item) {
+    constexpr size_t required = offsetof(victory_menu_item, label) + sizeof(item->label);
+    if (!item || item->struct_size < required || !item->label || !current_owner) {
+        return 0;
+    }
+    Item added;
+    added.owner = current_owner;
+    added.label = item->label;
+    // Only the part of the struct the mod knows about; later fields stay null.
+    std::memcpy(&added.callbacks, item, (std::min)(static_cast<size_t>(item->struct_size), sizeof(added.callbacks)));
+    added.description = added.callbacks.description ? added.callbacks.description : "";
+    added.callbacks.label = nullptr; // the copies above are the ones used
+    added.callbacks.description = nullptr;
+    added.owner_name = current_name;
+    items.push_back(std::move(added));
+    recount_owners();
+    ++generation;
+    return 1;
+}
+
+int VICTORY_MOD_CALL api_add_info(void(VICTORY_MOD_CALL* text)(void* user, char* out, size_t size), void* user) {
+    if (!text || !current_owner) {
+        return 0;
+    }
+    infos.push_back({current_owner, text, user});
+    ++generation;
+    return 1;
+}
+
+void VICTORY_MOD_CALL api_set_status(victory_menu_tone tone, const char* text) {
+    status = text ? text : "";
+    status_tone = tone;
+    status_age = 0.0f;
+    host::log(tone == VICTORY_MENU_BAD ? VICTORY_MOD_LOG_WARNING : VICTORY_MOD_LOG_INFO,
+        ((current_name.empty() ? std::string("Menü") : current_name) + ": " + status).c_str());
+}
+
+void VICTORY_MOD_CALL api_notify(victory_menu_tone tone, const char* text) {
+    notify(tone, text);
+}
+
+int VICTORY_MOD_CALL api_is_open() {
+    return open ? 1 : 0;
+}
+
+const victory_menu_api menu_api = {
+    sizeof(victory_menu_api),
+    api_add_item,
+    api_add_info,
+    api_set_status,
+    api_notify,
+    api_is_open,
+};
+
+} // namespace
+
+void set_current(void* owner, const char* name) {
+    current_owner = owner;
+    current_name = owner && name ? name : "";
+}
+
+void remove_owner(void* owner) {
+    std::erase_if(items, [owner](const Item& item) { return item.owner == owner; });
+    std::erase_if(infos, [owner](const Info& info) { return info.owner == owner; });
+    if (items.empty()) {
+        open = false;
+    }
+    recount_owners();
+    selected = 0;
+    ++generation;
+}
+
+void notify(victory_menu_tone tone, const char* text) {
+    if (!text || !*text) {
+        return;
+    }
+    if (notices.size() >= 6) {
+        notices.erase(notices.begin());
+    }
+    notices.push_back({tone, text, notice_seconds});
+}
+
+void pointer_input(float x, float y, bool click, int wheel, bool down) {
+    pointer_x=x; pointer_y=y; pointer_click=click; wheel_steps=wheel; pointer_down=down;
+}
+
+bool is_open() { return open; }
+
+void frame(const victory_mod_frame* frame) {
+    auto clear_status = [] {
+        status = "Hazır";
+        status_tone = VICTORY_MENU_INFO;
+    };
+    if (status != "Hazır") {
+        status_age += frame->delta_seconds;
+        if (status_age >= 6.0f) clear_status();
+    }
+    draw_notices(frame);
+    if (items.empty()) {
+        return;
+    }
+    if (frame->key_pressed(VK_F5)) {
+        open = !open;
+        targets.clear(); horizontal={}; vertical={};
+        panel_width_floor = 0.0f;
+    }
+    if (!open || !pointer_down) panel_position.dragging=false;
+    if (panel_position.dragging) {
+        panel_position.x=pointer_x-panel_position.grab_x;
+        panel_position.y=pointer_y-panel_position.grab_y;
+        panel_position.placed=true;
+    }
+    if (!open) {
+        draw_text(frame, 24.0f, static_cast<float>(frame->height) - 36.0f, 18.0f, 0xA7B0C0FF, "F5  Mod menüsü");
+        return;
+    }
+
+    faulted_owner = nullptr;
+    const uint32_t seen = generation;
+    static std::vector<Row> rows;
+    auto collect_rows = [&] {
+        rows.clear();
+        for (size_t i = 0; i < items.size(); ++i) {
+            call_arguments arguments;
+            if (items[i].callbacks.visible) {
+                call_mod(items[i].owner, call::visible, &items[i].callbacks, items[i].callbacks.user, &arguments);
+            }
+            if (arguments.visible) {
+                rows.push_back({i, {}});
+            }
+        }
+        const auto tabs=std::find_if(rows.begin(),rows.end(),[](const Row& r) { return items[r.item].callbacks.tab_count!=0; });
+        if(tabs!=rows.end()) std::rotate(rows.begin(),tabs,tabs+1);
+    };
+    collect_rows();
+    const int category_step = frame->key_pressed('E') - frame->key_pressed('Q');
+    if (category_step && !faulted_owner && !rows.empty() &&
+        items[rows.front().item].callbacks.tab_count && items[rows.front().item].callbacks.on_adjust) {
+        const auto& item = items[rows.front().item];
+        const victory_menu_item tabs = item.callbacks;
+        call_arguments arguments;
+        arguments.direction = category_step;
+        call_mod(item.owner, call::adjust, &tabs, tabs.user, &arguments);
+        selected = 0;
+        targets.clear();
+        clear_status();
+        if (!faulted_owner && generation == seen) collect_rows();
+    } else if (!rows.empty() && !faulted_owner) {
+        const auto previous_selection = selected;
+        selected = (std::min)(selected, rows.size() - 1);
+        bool held=false;
+        int step=axis_input(frame,vertical,VK_UP,VK_DOWN,&held);
+        bool activate=false;
+        int adjust=0;
+        if(!panel_position.dragging && hit_generation==generation && frame->width==hit_width && frame->height==hit_height) {
+            for(auto h=targets.rbegin();h!=targets.rend();++h) {
+                if(!h->contains(pointer_x,pointer_y))continue;
+                if(wheel_steps)step=wheel_steps>0 ? -1 : 1;
+                if(!pointer_click)break;
+                if(h->kind==Hit::Close){ open=false; targets.clear(); return; }
+                if(h->kind==Hit::Drag) {
+                    panel_position.grab_x=pointer_x-h->x;
+                    panel_position.grab_y=pointer_y-h->y;
+                    panel_position.dragging=pointer_down;
+                    break;
+                }
+                auto row=std::find_if(rows.begin(),rows.end(),[&](const Row& r){return r.item==h->item;});
+                if(row==rows.end())break;
+                selected=static_cast<size_t>(row-rows.begin());
+                if(h->kind==Hit::Tab)adjust=h->argument-*items[h->item].callbacks.active_tab;
+                else if(h->kind==Hit::Adjust)adjust=h->argument;
+                else activate=true;
+                break;
+            }
+        }
+        if (step<0) {
+            selected = selected == 0 ? rows.size() - 1 : selected - 1;
+        }
+        if (step>0) {
+            selected = (selected + 1) % rows.size();
+        }
+        if (selected != previous_selection) clear_status();
+        // Copied: a callback may add rows, which moves the items.
+        const victory_menu_item chosen = items[rows[selected].item].callbacks;
+        void* const owner = items[rows[selected].item].owner;
+        bool repeat = false;
+        const int keys=axis_input(frame,horizontal,VK_LEFT,VK_RIGHT,&repeat);
+        const int direction=adjust ? adjust : keys;
+        if (direction && chosen.on_adjust) {
+            call_arguments arguments;
+            arguments.direction = direction;
+            arguments.large = frame->key_down(VK_SHIFT) ? 1 : 0;
+            arguments.repeat = repeat ? 1 : 0;
+            call_mod(owner, call::adjust, &chosen, chosen.user, &arguments);
+        }
+        if ((activate || frame->key_pressed(VK_RETURN)) && chosen.on_activate && !faulted_owner) {
+            call_mod(owner, call::activate, &chosen, chosen.user, nullptr);
+        }
+        if(chosen.tab_count && (direction || activate || frame->key_pressed(VK_RETURN))) {
+            targets.clear();
+            if (!faulted_owner && generation==seen) collect_rows();
+        }
+    }
+
+    // Texts, asked after the keys so the frame shows what they changed.
+    static std::vector<std::string> info_lines;
+    info_lines.clear();
+    const char* description = "";
+    if (generation == seen && !faulted_owner) {
+        for (const auto& info : infos) {
+            char line[160] = "";
+            call_arguments arguments;
+            arguments.out = line;
+            arguments.size = sizeof(line);
+            arguments.info = info.text;
+            if (call_mod(info.owner, call::info, nullptr, info.user, &arguments) && line[0]) {
+                line[sizeof(line) - 1] = '\0';
+                info_lines.emplace_back(line);
+            }
+        }
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const Item& item = items[rows[i].item];
+            if (item.callbacks.value) {
+                call_arguments arguments;
+                arguments.out = rows[i].value;
+                arguments.size = sizeof(rows[i].value);
+                call_mod(item.owner, call::value, &item.callbacks, item.callbacks.user, &arguments);
+                rows[i].value[sizeof(rows[i].value) - 1] = '\0';
+            }
+            if (i == selected) {
+                description = item.description.c_str();
+                call_arguments arguments;
+                if (item.callbacks.describe &&
+                    call_mod(item.owner, call::describe, &item.callbacks, item.callbacks.user, &arguments) &&
+                    arguments.text && *arguments.text) {
+                    description = arguments.text;
+                }
+            }
+        }
+    }
+    if (faulted_owner) {
+        host::log(VICTORY_MOD_LOG_ERROR, "Bir modun menüsü hata verdi. İlgili satırlar kaldırıldı.");
+        remove_owner(faulted_owner);
+        return;
+    }
+    if (generation != seen || rows.empty()) {
+        return; // rows changed under us: draw the new set on the next frame
+    }
+    draw_panel(frame, rows, info_lines, description);
+}
+
+const victory_menu_api* api() {
+    return &menu_api;
+}
+
+} // namespace menu

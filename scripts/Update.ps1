@@ -1,0 +1,173 @@
+param(
+    [ValidateSet('Check','Install')][string]$Mode = 'Check',
+    [string]$LarpMods,
+    [string]$InstalledVersion = '0.13.0',
+    [switch]$WaitForExit
+)
+$ErrorActionPreference = 'Stop'
+$origin = 'https://github.com/Efeumut0/gta6-vice-trainer/releases'
+$assets = @(
+    'gta6-mod-sdk.dll',
+    'PlayerVitals.dll',
+    'gta6-mod-sdk/GTA6ViceTrainer.dll',
+    'gta6-mod-sdk/menu_focus.exe'
+)
+$stateDir = Join-Path $env:LOCALAPPDATA 'GTA6ViceTrainer'
+$journal = Join-Path $stateDir 'pending-update.json'
+$mutex = [Threading.Mutex]::new($false, 'Local\GTA6ViceTrainer.ReleaseInstall')
+$ownsMutex = $false
+
+function Assert-GameClosed {
+    $running = @(Get-Process -Name 'larp','darner','justcity','game_scarlett_master' -ErrorAction SilentlyContinue)
+    if ($WaitForExit -and $running.Count) {
+        Write-Host 'Waiting for the game and launchers to close.'
+        foreach ($process in $running) { $process.WaitForExit() }
+        $running = @(Get-Process -Name 'larp','darner','justcity','game_scarlett_master' -ErrorAction SilentlyContinue)
+    }
+    if ($running.Count) { throw 'Close the game and launchers before installing.' }
+}
+
+function Get-Sha256([string]$Path) {
+    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Replace-File([string]$TargetPath,[string]$SourcePath) {
+    $swap = "$TargetPath.$([Guid]::NewGuid().ToString('N')).stage"
+    try {
+        [IO.File]::Copy($SourcePath,$swap)
+        if ([IO.File]::Exists($TargetPath)) {
+            [IO.File]::Replace($swap,$TargetPath,[NullString]::Value)
+        } else {
+            [IO.File]::Move($swap,$TargetPath)
+        }
+    } finally {
+        if ([IO.File]::Exists($swap)) { [IO.File]::Delete($swap) }
+    }
+}
+
+function Restore-Update($Record) {
+    foreach ($row in @($Record.files)) {
+        $target = Join-Path $row.root $row.path
+        if ($row.had_file) {
+            Replace-File $target (Join-Path $Record.backup $row.backup)
+        } elseif ([IO.File]::Exists($target)) {
+            [IO.File]::Delete($target)
+        }
+    }
+    [IO.File]::Delete($journal)
+}
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
+$scratch = Join-Path $stateDir ([Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $scratch | Out-Null
+try {
+    if ($Mode -eq 'Install') {
+        try { $ownsMutex = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $ownsMutex = $true }
+        if (-not $ownsMutex) { throw 'An update is already running.' }
+        if (Test-Path -LiteralPath $journal) {
+            Assert-GameClosed
+            Restore-Update ((Get-Content -Raw -LiteralPath $journal) | ConvertFrom-Json)
+        }
+    }
+    $manifestPath = Join-Path $scratch 'manifest.json'
+    $signaturePath = Join-Path $scratch 'manifest.sig'
+    Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -Uri "$origin/latest/download/manifest.json" -OutFile $manifestPath
+    Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -Uri "$origin/latest/download/manifest.sig" -OutFile $signaturePath
+    $rsa = [Security.Cryptography.RSACryptoServiceProvider]::new()
+    try {
+        $rsa.PersistKeyInCsp = $false
+        $rsa.FromXmlString((Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'ReleasePublicKey.xml')))
+        $oid = [Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256')
+        if (-not $rsa.VerifyData([IO.File]::ReadAllBytes($manifestPath),$oid,[IO.File]::ReadAllBytes($signaturePath))) {
+            throw 'Release signature validation failed.'
+        }
+    } finally { $rsa.Dispose() }
+    $manifest = (Get-Content -Raw -LiteralPath $manifestPath) | ConvertFrom-Json
+    if ($manifest.schema -ne 1 -or $manifest.platform -ne 'windows-x64' -or $manifest.game_build -ne 1794606036 -or
+        $manifest.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Unsupported release manifest.' }
+    $version = [version]$manifest.version
+    $expectedName = "GTA6ViceTrainer-v$version-win-x64.zip"
+    if ($manifest.archive -cne $expectedName -or $manifest.url -cne "$origin/download/v$version/$expectedName" -or
+        $manifest.size -le 0 -or $manifest.size -gt 50MB) { throw 'Invalid release asset.' }
+    if ($Mode -eq 'Check') {
+        if ($version -gt [version]$InstalledVersion) {
+            Write-Output "Update available: $version (installed: $InstalledVersion)"
+        } else {
+            Write-Output "Installed: $InstalledVersion. Latest verified release: $version."
+        }
+        return
+    }
+
+    $candidates = @((Join-Path $env:LOCALAPPDATA 'darner/mods'),(Join-Path $env:LOCALAPPDATA 'JustCity/mods'))
+    if ($LarpMods) { $candidates += $LarpMods }
+    $roots = @($candidates | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'gta6-mod-sdk.dll') -PathType Leaf } |
+        ForEach-Object { (Resolve-Path -LiteralPath $_).Path } | Select-Object -Unique)
+    if (-not $roots.Count) { throw 'No recognized trainer installation was found. For LARP supply -LarpMods.' }
+    foreach ($root in $roots) {
+        $marker = Join-Path $root 'gta6-mod-sdk/trainer-version.txt'
+        if ((Test-Path -LiteralPath $marker) -and [version](Get-Content -Raw -LiteralPath $marker).Trim() -gt $version) {
+            throw 'Downgrades require restoring a local backup.'
+        }
+    }
+    $package = Join-Path $scratch 'release.zip'
+    Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri $manifest.url -OutFile $package
+    if ((Get-Item -LiteralPath $package).Length -ne $manifest.size -or (Get-Sha256 $package) -cne $manifest.sha256) {
+        throw 'Release ZIP validation failed.'
+    }
+
+    $zip = [IO.Compression.ZipFile]::OpenRead($package)
+    try {
+        foreach ($asset in $assets) {
+            $name = "mods/$asset"
+            $entry = $zip.GetEntry($name)
+            if (-not $entry -or $entry.Length -le 0 -or $entry.Length -gt 30MB) { throw "Invalid entry: $name" }
+            $target = Join-Path $scratch $asset
+            New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$target)
+            $hash = $manifest.files.PSObject.Properties[$name]
+            if (-not $hash -or (Get-Sha256 $target) -cne $hash.Value) { throw "Invalid file digest: $name" }
+        }
+    } finally { $zip.Dispose() }
+    $marker = 'gta6-mod-sdk/trainer-version.txt'
+    Set-Content -LiteralPath (Join-Path $scratch $marker) -Encoding ascii -Value $version
+    Assert-GameClosed
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    $backupRoot = Join-Path $desktop 'GTA VI Mod Yedekleri'
+    $backup = Join-Path $backupRoot ("GTA6ViceTrainer-before-" + (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss_fff'))
+    New-Item -ItemType Directory -Path $backup -Force | Out-Null
+    $record = @{ backup=$backup; files=@() }
+    foreach ($root in $roots) {
+        foreach ($name in ($assets + $marker)) {
+            $target = Join-Path $root $name
+            $backupName = "$($record.files.Count).bak"
+            $exists = [IO.File]::Exists($target)
+            if ($exists) { [IO.File]::Copy($target,(Join-Path $backup $backupName)) }
+            $record.files += @{ root=$root; path=$name; backup=$backupName; had_file=$exists }
+        }
+    }
+    $recordJson = $record | ConvertTo-Json -Depth 5
+    Set-Content -LiteralPath (Join-Path $backup 'restore.json') -Value $recordJson -Encoding UTF8
+    $stagedJournal = "$journal.stage"
+    Set-Content -LiteralPath $stagedJournal -Value $recordJson -Encoding UTF8
+    [IO.File]::Move($stagedJournal,$journal)
+    try {
+        foreach ($row in $record.files) {
+            Assert-GameClosed
+            $target = Join-Path $row.root $row.path
+            $source = Join-Path $scratch $row.path
+            New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+            Replace-File $target $source
+            if ((Get-Sha256 $target) -cne (Get-Sha256 $source)) { throw "Could not verify $target" }
+        }
+        [IO.File]::Delete($journal)
+        Write-Output "Installed $version. Backup: $backup"
+    } catch {
+        Restore-Update $record
+        throw
+    }
+} finally {
+    if ($ownsMutex) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
+    [IO.Directory]::Delete($scratch,$true)
+}
