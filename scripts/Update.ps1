@@ -3,7 +3,9 @@ param(
     [string]$LarpMods,
     [string]$InstalledVersion,
     [string]$BackupRoot = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'GTA VI Mod Yedekleri'),
-    [switch]$WaitForExit
+    [switch]$WaitForExit,
+    [int]$HostProcessId,
+    [string]$StatusPath
 )
 $ErrorActionPreference = 'Stop'
 $origin = 'https://github.com/Efeumut0/gta6-vice-trainer/releases'
@@ -17,13 +19,31 @@ $stateDir = Join-Path $env:LOCALAPPDATA 'GTA6ViceTrainer'
 $journal = Join-Path $stateDir 'pending-update.json'
 $mutex = [Threading.Mutex]::new($false, 'Local\GTA6ViceTrainer.ReleaseInstall')
 $ownsMutex = $false
+$previousVersion = ''
+$nextVersion = ''
+
+function Write-UpdateEvent([string]$Phase,[string]$From = '',[string]$To = '') {
+    if ($StatusPath) {
+        try { Add-Content -LiteralPath $StatusPath -Encoding ascii -Value "$Phase|$From|$To" }
+        catch { Write-Warning 'Could not record update progress.' }
+    }
+}
+
+function Get-RunningGame {
+    $processes = @(Get-Process -Name 'larp','darner','justcity','game_scarlett_master' -ErrorAction SilentlyContinue)
+    if ($HostProcessId -gt 0) {
+        $processes += @(Get-Process -Id $HostProcessId -ErrorAction SilentlyContinue)
+    }
+    $processes | Sort-Object Id -Unique
+}
 
 function Assert-GameClosed {
-    $running = @(Get-Process -Name 'larp','darner','justcity','game_scarlett_master' -ErrorAction SilentlyContinue)
-    if ($WaitForExit -and $running.Count) {
+    param([switch]$NoWait)
+    $running = @(Get-RunningGame)
+    if ($WaitForExit -and -not $NoWait -and $running.Count) {
         Write-Host 'Waiting for the game and launchers to close.'
         foreach ($process in $running) { $process.WaitForExit() }
-        $running = @(Get-Process -Name 'larp','darner','justcity','game_scarlett_master' -ErrorAction SilentlyContinue)
+        $running = @(Get-RunningGame)
     }
     if ($running.Count) { throw 'Close the game and launchers before installing.' }
 }
@@ -88,18 +108,26 @@ try {
     if ($manifest.schema -ne 1 -or $manifest.platform -ne 'windows-x64' -or $manifest.game_build -ne 1794606036 -or
         $manifest.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Unsupported release manifest.' }
     $version = [version]$manifest.version
+    $nextVersion = $version.ToString()
     $expectedName = "GTA6ViceTrainer-v$version-win-x64.zip"
     if ($manifest.archive -cne $expectedName -or $manifest.url -cne "$origin/download/v$version/$expectedName" -or
         $manifest.size -le 0 -or $manifest.size -gt 50MB) { throw 'Invalid release asset.' }
+    if (-not $InstalledVersion) {
+        $InstalledVersion = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'VERSION.txt')).Trim()
+    }
+    $previousVersion = ([version]$InstalledVersion).ToString()
     if ($Mode -eq 'Check') {
-        if (-not $InstalledVersion) {
-            $InstalledVersion = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'VERSION.txt')).Trim()
-        }
         if ($version -gt [version]$InstalledVersion) {
+            Write-UpdateEvent available $previousVersion $nextVersion
             Write-Output "Update available: $version (installed: $InstalledVersion)"
         } else {
+            Write-UpdateEvent current $previousVersion $nextVersion
             Write-Output "Installed: $InstalledVersion. Latest verified release: $version."
         }
+        return
+    }
+    if ($HostProcessId -gt 0 -and $version -le [version]$InstalledVersion) {
+        Write-UpdateEvent current $previousVersion $nextVersion
         return
     }
 
@@ -115,11 +143,15 @@ try {
         }
     }
     $package = Join-Path $scratch 'release.zip'
+    Write-UpdateEvent downloading $previousVersion $nextVersion
     Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri $manifest.url -OutFile $package
     if ((Get-Item -LiteralPath $package).Length -ne $manifest.size -or (Get-Sha256 $package) -cne $manifest.sha256) {
         throw 'Release ZIP validation failed.'
     }
-
+    foreach ($name in ('Update.ps1','ReleasePublicKey.xml','VERSION.txt')) {
+        $path = "gta6-mod-sdk/updater/$name"
+        if ($manifest.files.PSObject.Properties["mods/$path"]) { $assets += $path }
+    }
     $zip = [IO.Compression.ZipFile]::OpenRead($package)
     try {
         foreach ($asset in $assets) {
@@ -134,18 +166,31 @@ try {
         }
     } finally { $zip.Dispose() }
     $marker = 'gta6-mod-sdk/trainer-version.txt'
+    $history = 'gta6-mod-sdk/update-history.txt'
     Set-Content -LiteralPath (Join-Path $scratch $marker) -Encoding ascii -Value $version
+    Write-UpdateEvent downloaded $previousVersion $nextVersion
     Assert-GameClosed
     $backup = Join-Path $BackupRoot ("GTA6ViceTrainer-before-" + (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss_fff'))
     New-Item -ItemType Directory -Path $backup -Force | Out-Null
     $record = @{ backup=$backup; files=@() }
     foreach ($root in $roots) {
-        foreach ($name in ($assets + $marker + 'gta6-mod-sdk/CheatMenuMod.dll')) {
+        $operations = $assets + $marker + 'gta6-mod-sdk/CheatMenuMod.dll'
+        $priorMarker = Join-Path $root $marker
+        if (Test-Path -LiteralPath $priorMarker -PathType Leaf) {
+            $old = (Get-Content -Raw -LiteralPath $priorMarker).Trim()
+            if ($old -match '^\d+\.\d+\.\d+$' -and ([version]$old -lt $version)) { $operations += $history }
+        }
+        foreach ($name in $operations) {
             $target = Join-Path $root $name
             $backupName = "$($record.files.Count).bak"
             $exists = [IO.File]::Exists($target)
             if ($exists) { [IO.File]::Copy($target,(Join-Path $backup $backupName)) }
-            $record.files += @{ root=$root; path=$name; backup=$backupName; had_file=$exists }
+            $row = @{ root=$root; path=$name; backup=$backupName; had_file=$exists }
+            if ($name -eq $history) {
+                $row.source = "$backupName.history"
+                Set-Content -LiteralPath (Join-Path $scratch $row.source) -Encoding ascii -Value "installed|$old|$version"
+            }
+            $record.files += $row
         }
     }
     $recordJson = $record | ConvertTo-Json -Depth 5
@@ -155,9 +200,10 @@ try {
     [IO.File]::Move($stagedJournal,$journal)
     try {
         foreach ($row in $record.files) {
-            Assert-GameClosed
+            Assert-GameClosed -NoWait
             $target = Join-Path $row.root $row.path
-            $source = Join-Path $scratch $row.path
+            $sourceName = if ($row.source) { $row.source } else { $row.path }
+            $source = Join-Path $scratch $sourceName
             if ($row.path -eq 'gta6-mod-sdk/CheatMenuMod.dll') {
                 if ([IO.File]::Exists($target)) { [IO.File]::Delete($target) }
                 continue
@@ -167,11 +213,15 @@ try {
             if ((Get-Sha256 $target) -cne (Get-Sha256 $source)) { throw "Could not verify $target" }
         }
         [IO.File]::Delete($journal)
+        Write-UpdateEvent installed $previousVersion $nextVersion
         Write-Output "Installed $version. Backup: $backup"
     } catch {
         Restore-Update $record
         throw
     }
+} catch {
+    Write-UpdateEvent failed $previousVersion $nextVersion
+    throw
 } finally {
     if ($ownsMutex) { $mutex.ReleaseMutex() }
     $mutex.Dispose()

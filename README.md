@@ -30,6 +30,8 @@ Download the Windows ZIP from [Releases](https://github.com/Efeumut0/gta6-vice-t
 
 ## Updates
 
+The trainer checks for new releases shortly after the game starts. Choose **Settings → Download update** to download a signed release. Notices at the top of the screen show when the package is downloading and ready. Installation waits until the game closes. On the next launch, the F5 label shows the previous and current versions.
+
 Run `powershell -NoProfile -File .\Update.ps1` from the extracted package to check the signature and see the latest version. Run it with `-Mode Install` to install the verified release after closing the game. For LARP, add `-LarpMods <path-to-Larp-mods>`. The updater backs up installed DLLs before replacing them. Keep `ReleasePublicKey.xml` next to the script.
 
 ## Build from source

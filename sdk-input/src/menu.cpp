@@ -83,6 +83,9 @@ Preferences preferences;
 bool preferences_loaded=false;
 std::string capture_binding;
 bool capture_armed=false;
+std::string installed_version;
+std::string installed_transition;
+void (*request_update)()=nullptr;
 
 struct Translation { std::string_view turkish; const char* english; };
 constexpr Translation translations[] = {
@@ -498,6 +501,8 @@ void VICTORY_MOD_CALL setting_activate(void* user) {
         next.english=!next.english;
         status="Hazır";
         save_preferences(std::move(next));
+    } else if(row.id=="update") {
+        if(request_update) request_update();
     } else if(row.id=="reset") {
         Preferences next;
         next.english=preferences.english;
@@ -536,12 +541,13 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
         item.struct_size=sizeof(item);
         item.label=label; item.description=description; item.user=&row;
         item.visible=setting_visible; item.on_activate=setting_activate;
-        if(row.id!="reset") item.value=setting_value;
+        if(row.id!="reset" && row.id!="update") item.value=setting_value;
         if(row.id=="language") item.on_adjust=setting_adjust;
         api_add_item(&item);
     };
     add("Dil","language","Menü dilini Türkçe ve İngilizce arasında değiştirir.");
     add("Tuşları sıfırla","reset","Menü tuşlarını varsayılana döndürür ve işlem kısayollarını kaldırır.");
+    if(request_update) add("Güncellemeyi indir","update","Yeni sürüm varsa indirir. Kurulum oyun kapandıktan sonra yapılır.");
     for(auto control : controls) add(control.label,control.id,"Seç ve yeni tuşa bas.");
     for(const auto& [id,label] : actions) add(label.c_str(),id,"Seç ve yeni tuşa bas. Kısayol, işlemin seçili değerini uygular.");
 }
@@ -610,6 +616,29 @@ void notify(victory_menu_tone tone, const char* text) {
     notices.push_back({tone, text, notice_seconds});
 }
 
+void configure_updates(const char* version,void (*request)()) {
+    installed_version=version ? version : "";
+    request_update=request;
+}
+
+void show_update(const update_feed::Event& event,bool manual) {
+    const std::string route="v"+event.from+" → v"+event.to;
+    if(event.phase=="installed" && event.from!=event.to && event.to==installed_version) {
+        installed_transition=route;
+        notify(VICTORY_MENU_GOOD,(std::string(translate("Güncelleme kuruldu"))+" · "+route).c_str());
+    } else if(event.phase=="available") {
+        notify(VICTORY_MENU_INFO,(std::string(translate("Yeni sürüm var"))+" · "+route).c_str());
+    } else if(event.phase=="downloading") {
+        notify(VICTORY_MENU_INFO,(std::string(translate("Güncelleme indiriliyor"))+" · "+route).c_str());
+    } else if(event.phase=="downloaded") {
+        notify(VICTORY_MENU_GOOD,(std::string(translate("Güncelleme indirildi. Oyun kapanınca kurulacak"))+" · "+route).c_str());
+    } else if(event.phase=="current" && manual) {
+        notify(VICTORY_MENU_GOOD,(std::string(translate("Trainer güncel"))+" · v"+event.from).c_str());
+    } else if(event.phase=="failed") {
+        notify(VICTORY_MENU_BAD,translate("Güncelleme tamamlanamadı"));
+    }
+}
+
 void pointer_input(float x, float y, bool click, int wheel, bool down) {
     pointer_x=x; pointer_y=y; pointer_click=click; wheel_steps=wheel; pointer_down=down;
 }
@@ -656,7 +685,9 @@ void frame(const victory_mod_frame* frame) {
         panel_position.placed=true;
     }
     if (!open) {
-        const auto shortcut=key_name(preferences.key(Toggle))+"  "+translate("Mod menüsü");
+        auto shortcut=key_name(preferences.key(Toggle))+"  "+translate("Mod menüsü");
+        if(!installed_transition.empty()) shortcut+="  |  "+installed_transition;
+        else if(!installed_version.empty()) shortcut+="  |  v"+installed_version;
         draw_text(frame, 24.0f, static_cast<float>(frame->height) - 36.0f, 18.0f, 0xA7B0C0FF, shortcut.c_str());
         return;
     }

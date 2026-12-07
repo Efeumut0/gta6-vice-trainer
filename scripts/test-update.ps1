@@ -6,13 +6,28 @@ New-Item -ItemType Directory -Path $fixture | Out-Null
 $previousAppData = $env:LOCALAPPDATA
 $env:LOCALAPPDATA = $fixture
 $tamper = $false
+$global:ViceTrainerUpdateTestState = @{ running=$false; waited=$false; status=''; sdk='' }
 function Invoke-WebRequest {
     param([switch]$UseBasicParsing,[int]$TimeoutSec,[uri]$Uri,[string]$OutFile)
     $name = [IO.Path]::GetFileName($Uri.LocalPath)
     Copy-Item -LiteralPath (Join-Path $release $name) -Destination $OutFile
     if ($tamper -and $name -eq 'manifest.json') { Add-Content -LiteralPath $OutFile -Value ' ' }
 }
-function Get-Process { param([string[]]$Name) }
+function Get-Process {
+    param([string[]]$Name,[int]$Id)
+    if ($Id -eq 4242 -and $global:ViceTrainerUpdateTestState.running) {
+        $process = [pscustomobject]@{ Id=$Id }
+        $process | Add-Member ScriptMethod WaitForExit {
+            $state = $global:ViceTrainerUpdateTestState
+            $event = Get-Content -LiteralPath $state.status -Tail 1
+            if ($event -notlike 'downloaded|*') { throw 'Wait started before the package was verified' }
+            if ((Get-Content -LiteralPath $state.sdk) -ne 'old SDK') { throw 'SDK replaced before game exit' }
+            $state.running = $false
+            $state.waited = $true
+        }
+        $process
+    }
+}
 try {
     # Match the packaged layout without installing or touching any actual game paths.
     foreach ($name in @('Update.ps1','ReleasePublicKey.xml')) {
@@ -25,6 +40,7 @@ try {
         Set-Content -LiteralPath (Join-Path $root 'gta6-mod-sdk.dll') -Value 'old SDK'
         Set-Content -LiteralPath (Join-Path $root 'gta6-mod-sdk/CheatMenuMod.dll') -Value 'legacy trainer'
         Set-Content -LiteralPath (Join-Path $root 'gta6-mod-sdk/external-window.txt') -Value 'local preference'
+        Set-Content -LiteralPath (Join-Path $root 'gta6-mod-sdk/trainer-version.txt') -Value '0.0.0'
     }
     $result = & $update -InstalledVersion '0.0.0'
     if ($result -notmatch 'Update available') { throw 'Update check did not report a new version' }
@@ -37,8 +53,18 @@ try {
     }
     $tamper = $false
     $backup = Join-Path $fixture 'backups'
-    & $update -Mode Install -LarpMods $roots[2] -BackupRoot $backup
     $manifest = Get-Content -Raw -LiteralPath (Join-Path $release 'manifest.json') | ConvertFrom-Json
+    $status = Join-Path $fixture 'events.txt'
+    $global:ViceTrainerUpdateTestState.status = $status
+    $global:ViceTrainerUpdateTestState.sdk = Join-Path $roots[2] 'gta6-mod-sdk.dll'
+    $global:ViceTrainerUpdateTestState.running = $true
+    & $update -Mode Install -WaitForExit -HostProcessId 4242 -LarpMods $roots[2] -BackupRoot $backup -InstalledVersion '0.0.0' -StatusPath $status
+    if (-not $global:ViceTrainerUpdateTestState.waited) { throw 'The updater did not wait for the game' }
+    $events = (Get-Content -LiteralPath $status) -join ';'
+    $version = $manifest.version
+    if ($events -ne "downloading|0.0.0|$version;downloaded|0.0.0|$version;installed|0.0.0|$version") {
+        throw "Unexpected update events: $events"
+    }
     foreach ($root in $roots) {
         $trainer = 'gta6-mod-sdk/GTA6ViceTrainer.dll'
         if ((Get-FileHash -LiteralPath (Join-Path $root $trainer)).Hash.ToLowerInvariant() -ne $manifest.files."mods/$trainer") {
@@ -48,10 +74,18 @@ try {
         if ((Get-Content -LiteralPath (Join-Path $root 'gta6-mod-sdk/external-window.txt')) -ne 'local preference') {
             throw 'User preference was changed'
         }
+        if ((Get-Content -LiteralPath (Join-Path $root 'gta6-mod-sdk/update-history.txt')) -ne "installed|0.0.0|$version") {
+            throw 'Version history missing'
+        }
+        $helper = 'gta6-mod-sdk/updater/Update.ps1'
+        if ((Get-FileHash -LiteralPath (Join-Path $root $helper)).Hash.ToLowerInvariant() -ne $manifest.files."mods/$helper") {
+            throw 'In-game updater was not installed'
+        }
     }
     if (-not (Get-ChildItem -LiteralPath $backup -Recurse -Filter 'restore.json')) { throw 'Backup manifest missing' }
-    Write-Output 'Updater passed manifest, tamper rejection, three-target installation, migration, and backup checks.'
+    Write-Output 'Updater passed signature, progress events, version history, three-target migration and backup checks.'
 } finally {
+    Remove-Variable -Scope Global ViceTrainerUpdateTestState
     $env:LOCALAPPDATA = $previousAppData
     [IO.Directory]::Delete($fixture,$true)
 }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(victory_mod_sdk LANGUAGES C CXX)
+project(victory_mod_sdk LANGUAGES C CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -43,7 +43,14 @@ target_include_directories(victory_mod_host PRIVATE
     ${imgui_SOURCE_DIR}
     ${imgui_SOURCE_DIR}/backends
 )
-target_compile_definitions(victory_mod_host PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION.txt" trainer_version LIMIT_COUNT 1)
+set(update_script "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/Update.ps1")
+set(update_public_key "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/ReleasePublicKey.xml")
+configure_file(src/trainer_update.rc.in trainer_update.rc @ONLY)
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/trainer_update.rc" PROPERTIES
+    OBJECT_DEPENDS "${update_script};${update_public_key}")
+target_sources(victory_mod_host PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/trainer_update.rc")
+target_compile_definitions(victory_mod_host PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX TRAINER_VERSION="${trainer_version}")
 target_compile_options(victory_mod_host PRIVATE /W4 /EHsc /utf-8)
 target_link_libraries(victory_mod_host PRIVATE minhook d3dcompiler)
 set_target_properties(victory_mod_host PROPERTIES OUTPUT_NAME "gta6-mod-sdk")

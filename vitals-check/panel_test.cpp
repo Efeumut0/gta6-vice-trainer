@@ -4,11 +4,13 @@ namespace host {void enter_mod(void*){} void leave_mod(){} void log(victory_mod_
 static float w,h;
 static bool selectedVisible=false;
 static bool capture=false;
+static std::vector<std::string> update_text;
+static bool capture_updates=false;
 static std::string drawn; static float panelWidth,panelHeight,panelLeft,panelTop;
 void bounds(float x,float y,float width,float height){if(x<0||y<0||x+width>w+0.01||y+height>h+0.01) std::exit(3);}
 void rect(float x,float y,float width,float height,uint32_t color){if(color==0x101E2AFF){panelWidth=width;panelHeight=height;panelLeft=x;panelTop=y;}bounds(x,y,width,height);}
 void measure(float size,const char* s,float* width,float* height){if(width)*width=size*0.55f*strlen(s);if(height)*height=size;}
-void text(float x,float y,float size,uint32_t color,const char* s){if(capture && color==0x78D5CCFF && size!=15){if(!drawn.empty())drawn+=" ";drawn+=s;}float width;measure(size,s,&width,nullptr);bounds(x,y,width,size);if(s==menu::items[menu::selected].label)selectedVisible=true;}
+void text(float x,float y,float size,uint32_t color,const char* s){if(capture_updates)update_text.emplace_back(s);if(capture && color==0x78D5CCFF && size!=15){if(!drawn.empty())drawn+=" ";drawn+=s;}float width;measure(size,s,&width,nullptr);bounds(x,y,width,size);if(s==menu::items[menu::selected].label)selectedVisible=true;}
 static int activeTab=0, activations=0, change=0;
 static int pressedKey=0, heldKey=0;
 static void interactions() {
@@ -130,6 +132,23 @@ static void preferences_interactions() {
     tick();
     tick(VK_BACK);
     if(menu::preferences.key("action.heal")) std::exit(33);
+
+    menu::open=false;
+    menu::configure_updates("0.14.2",nullptr);
+    if(update_feed::parse("installed|bad|0.14.2") || update_feed::parse("arbitrary|0.14.1|0.14.2")) std::exit(34);
+    menu::show_update(*update_feed::parse("downloading|0.14.1|0.14.2\r"),true);
+    menu::show_update(*update_feed::parse("downloaded|0.14.1|0.14.2"),true);
+    menu::show_update(*update_feed::parse("installed|0.14.0|0.14.1"),false);
+    if(!menu::installed_transition.empty()) std::exit(35);
+    menu::show_update(*update_feed::parse("installed|0.14.1|0.14.2"),false);
+    capture_updates=true;
+    tick();
+    capture_updates=false;
+    const auto displayed=[](std::string_view fragment){
+        return std::ranges::any_of(update_text,[fragment](const auto& line){return line.find(fragment)!=line.npos;});
+    };
+    if(!displayed("Downloading update") || !displayed("Update downloaded") || !displayed("Trainer menu  |  v0.14.1 → v0.14.2"))
+        std::exit(36);
     menu::remove_owner(owner);
     const auto path=menu_preferences::file();
     std::filesystem::remove(path);
@@ -157,4 +176,5 @@ for(auto [width,height]:{std::pair{320,200},{640,360},{864,776},{1280,720},{1920
 }
 interactions();puts("Tabs, arrows, row actions, wheel, close, drag and reopen passed");
 preferences_interactions();puts("Language, shortcut capture, duplicate prevention, remapping and persistence passed");
+puts("Update notices and installed version transition passed");
 puts("456 panel selections and six full-length selected values passed");}

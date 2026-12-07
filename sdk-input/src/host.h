@@ -2,6 +2,7 @@
 #pragma once
 
 #include <victory_mod_sdk.h>
+#include "update_feed.h"
 
 namespace host {
 
@@ -32,6 +33,8 @@ void remove_owner(void* owner);
 // Once per rendered frame, after the mods' on_frame: keys and drawing.
 void frame(const victory_mod_frame* frame);
 void notify(victory_menu_tone tone, const char* text);
+void configure_updates(const char* installed_version, void (*request)());
+void show_update(const update_feed::Event& event, bool manual);
 const victory_menu_api* api();
 
 } // namespace menu

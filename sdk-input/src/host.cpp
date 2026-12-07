@@ -10,6 +10,7 @@
 #include <victory_mod_sdk.h>
 
 #include "host.h"
+#include "update_runner.h"
 
 #include <algorithm>
 #include <array>
@@ -45,6 +46,7 @@ std::mutex log_mutex;
 std::atomic_bool stopping = false;
 std::array<uint8_t, 256> current_keys{};
 std::array<uint8_t, 256> previous_keys{};
+update_runner::Runner updater;
 
 struct LoadedMod {
     HMODULE module = nullptr;
@@ -480,6 +482,7 @@ void run_frame(const victory_mod_frame& frame) {
             sdk_log(VICTORY_MOD_LOG_ERROR, (std::string("Disabled mod after on_frame crash: ") + mod.descriptor->name).c_str());
         }
     }
+    updater.tick();
     menu::frame(&frame);
 }
 
@@ -1372,6 +1375,8 @@ DWORD WINAPI start(LPVOID) {
             sdk_log(VICTORY_MOD_LOG_ERROR, "Could not initialize MinHook");
             return 1;
         }
+        updater.configure(sdk_directory(),host_module);
+        menu::configure_updates(TRAINER_VERSION,[]{updater.start(true);});
         load_mods();
         sdk_log(VICTORY_MOD_LOG_INFO, "Victory Mod SDK host ready");
         run_external_window();
@@ -1384,6 +1389,8 @@ DWORD WINAPI start(LPVOID) {
     {
         // The render thread walks the mods and the menu under this lock.
         std::scoped_lock lock(overlay_mutex);
+        updater.configure(sdk_directory(),host_module);
+        menu::configure_updates(TRAINER_VERSION,[]{updater.start(true);});
         load_mods();
     }
     sdk_log(VICTORY_MOD_LOG_INFO, "Victory Mod SDK host ready");
