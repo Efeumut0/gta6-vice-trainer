@@ -285,6 +285,7 @@ const victory_game_api game_api = {
     api_set_focus_lock,
     api_item_count,
     api_item_info,
+    api_add_bank,
 };
 
 } // namespace

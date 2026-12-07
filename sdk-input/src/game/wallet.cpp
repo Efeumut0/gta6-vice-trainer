@@ -10,6 +10,7 @@ namespace {
 
 constexpr uint32_t money_item_hash = 0x7C407083;
 constexpr uint32_t cash_currency_hash = 0x96F2DE61;
+constexpr uint32_t stash_currency_hash = 0xA1768710;
 constexpr uintptr_t item_quantity_offset = 0x18;
 constexpr uintptr_t item_definition_offset = 0x38;
 constexpr uintptr_t definition_hash_offset = 0x08;
@@ -176,7 +177,8 @@ victory_game_result VICTORY_MOD_CALL api_wallet(victory_wallet* out) {
     return VICTORY_GAME_OK;
 }
 
-victory_game_result VICTORY_MOD_CALL api_add_cash(int64_t amount, int64_t* before_out, int64_t* after_out) {
+victory_game_result add_currency_balance(uint32_t currency_hash, bool is_bank, int64_t amount,
+    int64_t* before_out, int64_t* after_out) {
     if (amount <= 0) {
         return VICTORY_GAME_INVALID_ARGUMENT;
     }
@@ -190,12 +192,12 @@ victory_game_result VICTORY_MOD_CALL api_add_cash(int64_t amount, int64_t* befor
 
     money_scan scan{};
     scan.lookup = title_function<item_lookup_fn>(item_lookup_rva);
-    const int result = guarded_collect_money(ped, cash_currency_hash, &scan);
+    const int result = guarded_collect_money(ped, currency_hash, &scan);
     if (result == 3) {
-        return wallet_faulted("the cash item scan");
+        return wallet_faulted(is_bank ? "the bank item scan" : "the cash item scan");
     }
     if (result != 0) {
-        return VICTORY_GAME_NOT_READY; // inventory or cash currency not registered yet
+        return VICTORY_GAME_NOT_READY;
     }
     if (scan.count == 0) {
         return VICTORY_GAME_NO_CASH_ITEM;
@@ -208,7 +210,7 @@ victory_game_result VICTORY_MOD_CALL api_add_cash(int64_t amount, int64_t* befor
     if (!read(item + item_definition_offset, &definition) || !definition ||
         !read(definition + definition_hash_offset, &type_hash) || type_hash != money_item_hash ||
         !read(item + item_quantity_offset, &before) || !plausible_balance(before)) {
-        warn("add cash blocked: cash item failed validation (type %08X)", type_hash);
+        warn("add %s blocked: money item failed validation (type %08X)", is_bank ? "bank" : "cash", type_hash);
         return VICTORY_GAME_FAILED;
     }
 
@@ -226,27 +228,33 @@ victory_game_result VICTORY_MOD_CALL api_add_cash(int64_t amount, int64_t* befor
         return VICTORY_GAME_FAILED;
     }
 
-    // Re-read every balance through the title, then post the HUD update exactly as the title's
-    // wallet-changed handler (00B7C840) does. The HUD counter itself only redraws on a real
-    // transaction.
     int64_t game_cash = -1;
     int64_t game_bank = 0;
-    int64_t game_stash = 0;
+    int64_t game_stash = -1;
     int64_t game_total = 0;
     bool hud_posted = false;
     if (guarded_balance(local_cash_rva, &game_cash) && guarded_balance(local_bank_rva, &game_bank) &&
         guarded_balance(local_stash_rva, &game_stash) && guarded_balance(local_total_rva, &game_total)) {
         hud_posted = guarded_wallet_hud_update(game_total, game_cash, game_stash, game_bank);
     }
-    log("add cash: %u cash item(s), quantity %lld -> %lld, title cash=%lld bank=%lld stash=%lld total=%lld, HUD update %s",
-        scan.count, static_cast<long long>(before), static_cast<long long>(after), static_cast<long long>(game_cash),
-        static_cast<long long>(game_bank), static_cast<long long>(game_stash), static_cast<long long>(game_total),
-        hud_posted ? "posted" : "FAILED");
-    if (game_cash >= 0 && game_cash != after && scan.count == 1) {
-        warn("add cash: the title reports %lld, not %lld", static_cast<long long>(game_cash),
-            static_cast<long long>(after));
+    const int64_t observed = is_bank ? game_stash : game_cash;
+    log("add %s: %u item(s), quantity %lld -> %lld, title cash=%lld bank=%lld stash=%lld total=%lld, HUD update %s",
+        is_bank ? "bank" : "cash", scan.count, static_cast<long long>(before), static_cast<long long>(after),
+        static_cast<long long>(game_cash), static_cast<long long>(game_bank), static_cast<long long>(game_stash),
+        static_cast<long long>(game_total), hud_posted ? "posted" : "FAILED");
+    if (observed >= 0 && observed != after && scan.count == 1) {
+        warn("add %s: the title reports %lld, not %lld", is_bank ? "bank" : "cash",
+            static_cast<long long>(observed), static_cast<long long>(after));
     }
     return VICTORY_GAME_OK;
+}
+
+victory_game_result VICTORY_MOD_CALL api_add_cash(int64_t amount, int64_t* before_out, int64_t* after_out) {
+    return add_currency_balance(cash_currency_hash, false, amount, before_out, after_out);
+}
+
+victory_game_result VICTORY_MOD_CALL api_add_bank(int64_t amount, int64_t* before_out, int64_t* after_out) {
+    return add_currency_balance(stash_currency_hash, true, amount, before_out, after_out);
 }
 
 } // namespace game

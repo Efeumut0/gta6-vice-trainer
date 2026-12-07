@@ -93,6 +93,7 @@ void vehicles_title_tick();
 
 victory_game_result VICTORY_MOD_CALL api_wallet(victory_wallet* out);
 victory_game_result VICTORY_MOD_CALL api_add_cash(int64_t amount, int64_t* before, int64_t* after);
+victory_game_result VICTORY_MOD_CALL api_add_bank(int64_t amount, int64_t* before, int64_t* after);
 
 victory_game_result VICTORY_MOD_CALL api_set_god_mode(int enabled);
 int VICTORY_MOD_CALL api_god_mode();

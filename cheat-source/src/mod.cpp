@@ -45,6 +45,7 @@ constexpr uint32_t weapon_rounds = 500; // given with each weapon
 int world_hour = 12;
 bool world_hour_read = false;
 int money_amount = 10000;
+int bank_amount = 10000;
 uint32_t selected_weapon = 0;
 
 // What the two lines under the title show, refreshed twice a second while the menu is open.
@@ -482,6 +483,62 @@ void VICTORY_MOD_CALL money_value(void*, char* out, size_t size) {
     }
     char money[48];
     format_money(money, sizeof(money), money_amount);
+    local_format(out, size, "<  %s  >", money);
+}
+
+void VICTORY_MOD_CALL bank_activate(void*) {
+    if (!VICTORY_GAME_API_HAS(game, add_bank) || !game->add_bank) {
+        set_status(VICTORY_MENU_BAD, "Bankaya para eklemek için gta6-mod-sdk.dll dosyasını güncelle");
+        return;
+    }
+    int64_t before = 0;
+    int64_t after = 0;
+    switch (game->add_bank(bank_amount, &before, &after)) {
+    case VICTORY_GAME_OK: {
+        char before_text[48];
+        char after_text[48];
+        format_money(before_text, sizeof(before_text), before);
+        format_money(after_text, sizeof(after_text), after);
+        set_status(VICTORY_MENU_GOOD, "Banka %s -> %s (ekrandaki tutar sonraki işlemde güncellenir)", before_text,
+            after_text);
+        break;
+    }
+    case VICTORY_GAME_UNAVAILABLE:
+        set_status(VICTORY_MENU_BAD, "Cüzdan bu oyun sürümünde kullanılamıyor (6AF783D4)");
+        break;
+    case VICTORY_GAME_NO_PLAYER:
+        set_status(VICTORY_MENU_BAD, "Para eklemek için hikâye moduna gir");
+        break;
+    case VICTORY_GAME_NOT_READY:
+        set_status(VICTORY_MENU_BAD, "Envanter henüz hazır değil. Biraz sonra tekrar dene");
+        break;
+    case VICTORY_GAME_NO_CASH_ITEM:
+        set_status(VICTORY_MENU_BAD, "Bankada para öğesi bulunamadı");
+        break;
+    case VICTORY_GAME_AT_LIMIT:
+        set_status(VICTORY_MENU_INFO, "Banka bakiyesi zaten üst sınırda");
+        break;
+    case VICTORY_GAME_FAULT:
+        set_status(VICTORY_MENU_BAD, "Banka hatası. Ayrıntılar gta6-mod-sdk.log dosyasında");
+        break;
+    default:
+        set_status(VICTORY_MENU_BAD, "Banka bakiyesi değiştirilemedi. Ayrıntılar gta6-mod-sdk.log dosyasında");
+        break;
+    }
+    refresh_info();
+}
+
+void VICTORY_MOD_CALL bank_adjust(void*, int direction, int large, int) {
+    const int step = large ? money_step_large : money_step_small;
+    bank_amount = std::clamp(bank_amount + direction * step, money_step_small, money_amount_max);
+}
+
+void VICTORY_MOD_CALL bank_value(void*, char* out, size_t size) {
+    if (locked(VICTORY_GAME_FEATURE_WALLET, out, size)) {
+        return;
+    }
+    char money[48];
+    format_money(money, sizeof(money), bank_amount);
     local_format(out, size, "<  %s  >", money);
 }
 
@@ -981,6 +1038,8 @@ constexpr row rows[] = {
     {"Aranma modu", wanted_descriptions[0], wanted_activate, wanted_adjust, wanted_value, wanted_describe, nullptr},
     {"Para ekle", "Seçtiğin tutarı nakde ekler. Görevler aşırı yüksek tutarları reddedebilir.", money_activate,
         money_adjust, money_value, nullptr, nullptr},
+    {"Bankaya para ekle", "Seçtiğin tutarı banka hesabına ekler.", bank_activate,
+        bank_adjust, bank_value, nullptr, nullptr},
     {"Silah ver", "Seçtiğin silahı verir. Shift ile listede onar onar ilerlersin.", weapon_activate,
         weapon_adjust, weapon_value, nullptr, nullptr},
     {"Eşya ver", "Seçili eşyadan bir adet envantere eklemeyi dener.", supply_activate, supply_adjust, supply_value, nullptr, nullptr},
@@ -997,7 +1056,7 @@ int current_page = extras::Home;
 constexpr const char* page_names[] = {"Ana menü", "Hareket", "Araç", "Oyuncu", "Dünya", "Ayarlar"};
 constexpr const char* home_binding_ids[]={
     "action.heal","action.restore_stamina","action.refill_focus","action.focus_lock","action.stamina_lock",
-    "action.waypoint","action.god","action.ammo","action.jam","action.wanted_mode","action.money",
+    "action.waypoint","action.god","action.ammo","action.jam","action.wanted_mode","action.money","action.bank",
     "action.give_weapon","action.give_item","action.spawn_vehicle","action.save_position",
     "action.load_position","action.undo_teleport","action.skyfall","action.set_time",
 };
