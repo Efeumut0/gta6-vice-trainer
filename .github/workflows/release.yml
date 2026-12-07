@@ -2,18 +2,13 @@ name: Build and publish trainer
 
 on:
   pull_request:
+    branches: [main]
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
     inputs:
-      bump:
-        description: Version change
-        type: choice
-        default: build-only
-        options: [build-only, patch, minor, major]
       preview_only:
-        description: Test a proposed bump without committing, tagging, or publishing
+        description: Preview the next release without publishing it
         type: boolean
         default: false
       release_notes:
@@ -26,6 +21,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -36,8 +32,7 @@ jobs:
         run: ./scripts/build.ps1
 
   release:
-    if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.bump != 'build-only')
-    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: windows-2022
     permissions:
       contents: write
@@ -48,20 +43,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
-          persist-credentials: ${{ github.event_name == 'workflow_dispatch' && !inputs.preview_only }}
+          persist-credentials: ${{ !inputs.preview_only }}
       - name: Select release version
         shell: pwsh
-        env:
-          BUMP: ${{ inputs.bump }}
         run: |
-          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
-            $version = python ./scripts/next-version.py $env:BUMP
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            Set-Content -Path VERSION.txt -Value $version -Encoding ascii
-            $tag = "v$version"
-          } else {
-            $tag = $env:GITHUB_REF_NAME
-          }
+          $version = python ./scripts/next-version.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Set-Content -Path VERSION.txt -Value $version -Encoding ascii
+          $tag = "v$version"
           if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected a vMAJOR.MINOR.PATCH tag' }
           "TRAINER_TAG=$tag" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "Release version: $tag"
@@ -80,7 +69,7 @@ jobs:
           ./scripts/verify-release.ps1
           ./scripts/test-update.ps1
       - name: Commit and tag the verified bump
-        if: github.event_name == 'workflow_dispatch' && !inputs.preview_only
+        if: ${{ !inputs.preview_only }}
         shell: pwsh
         run: |
           git config user.name 'github-actions[bot]'
@@ -93,7 +82,7 @@ jobs:
           git push --atomic origin HEAD:refs/heads/main "refs/tags/$env:TRAINER_TAG"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Publish release ZIP and manifest
-        if: github.event_name != 'workflow_dispatch' || !inputs.preview_only
+        if: ${{ !inputs.preview_only }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -103,9 +92,7 @@ jobs:
           $source = "dist/GTA6ViceTrainer-$tag-source.zip"
           git archive --format=zip --prefix="GTA6ViceTrainer-$tag/" --output=$source $tag
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') {
-            $notes = @('--notes-file', 'RELEASE-NOTES.txt')
-          } elseif ($env:RELEASE_NOTES) {
+          if ($env:RELEASE_NOTES) {
             Set-Content -LiteralPath 'dist/publish-notes.txt' -Value $env:RELEASE_NOTES -Encoding utf8
             $notes = @('--notes-file', 'dist/publish-notes.txt')
           } else {

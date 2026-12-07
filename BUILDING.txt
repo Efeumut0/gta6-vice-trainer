@@ -1,2 +1,6 @@
 Windows x64 with Visual Studio 2022, CMake 3.24+, PowerShell, Git and Python 3.
 Run: pwsh -File scripts/build.ps1
+
+Releases use the main branch. Push changes to main to run the build tests.
+In Actions, run Build and publish trainer on main to publish the next patch.
+Preview only builds, tests, and signs the package without changing Git or Releases.
