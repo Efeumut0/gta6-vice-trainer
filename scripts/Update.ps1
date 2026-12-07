@@ -1,7 +1,8 @@
 param(
     [ValidateSet('Check','Install')][string]$Mode = 'Check',
     [string]$LarpMods,
-    [string]$InstalledVersion = '0.13.0',
+    [string]$InstalledVersion,
+    [string]$BackupRoot = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'GTA VI Mod Yedekleri'),
     [switch]$WaitForExit
 )
 $ErrorActionPreference = 'Stop'
@@ -91,6 +92,9 @@ try {
     if ($manifest.archive -cne $expectedName -or $manifest.url -cne "$origin/download/v$version/$expectedName" -or
         $manifest.size -le 0 -or $manifest.size -gt 50MB) { throw 'Invalid release asset.' }
     if ($Mode -eq 'Check') {
+        if (-not $InstalledVersion) {
+            $InstalledVersion = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'VERSION.txt')).Trim()
+        }
         if ($version -gt [version]$InstalledVersion) {
             Write-Output "Update available: $version (installed: $InstalledVersion)"
         } else {
@@ -132,13 +136,11 @@ try {
     $marker = 'gta6-mod-sdk/trainer-version.txt'
     Set-Content -LiteralPath (Join-Path $scratch $marker) -Encoding ascii -Value $version
     Assert-GameClosed
-    $desktop = [Environment]::GetFolderPath('Desktop')
-    $backupRoot = Join-Path $desktop 'GTA VI Mod Yedekleri'
-    $backup = Join-Path $backupRoot ("GTA6ViceTrainer-before-" + (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss_fff'))
+    $backup = Join-Path $BackupRoot ("GTA6ViceTrainer-before-" + (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss_fff'))
     New-Item -ItemType Directory -Path $backup -Force | Out-Null
     $record = @{ backup=$backup; files=@() }
     foreach ($root in $roots) {
-        foreach ($name in ($assets + $marker)) {
+        foreach ($name in ($assets + $marker + 'gta6-mod-sdk/CheatMenuMod.dll')) {
             $target = Join-Path $root $name
             $backupName = "$($record.files.Count).bak"
             $exists = [IO.File]::Exists($target)
@@ -156,6 +158,10 @@ try {
             Assert-GameClosed
             $target = Join-Path $row.root $row.path
             $source = Join-Path $scratch $row.path
+            if ($row.path -eq 'gta6-mod-sdk/CheatMenuMod.dll') {
+                if ([IO.File]::Exists($target)) { [IO.File]::Delete($target) }
+                continue
+            }
             New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
             Replace-File $target $source
             if ((Get-Sha256 $target) -cne (Get-Sha256 $source)) { throw "Could not verify $target" }

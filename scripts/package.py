@@ -21,6 +21,9 @@ def main():
         parser.error("Expected owner/repository")
 
     root = Path(__file__).resolve().parents[1]
+    version_file = root / "VERSION.txt"
+    if version_file.read_text(encoding="utf-8").strip() != args.tag[1:]:
+        parser.error("Tag and VERSION.txt must agree")
     build = root / "build"
     dist = root / "dist"
     dist.mkdir(exist_ok=True)
@@ -32,6 +35,7 @@ def main():
         "INSTALL.txt": root / "cheat-source/INSTALL.txt",
         "Update.ps1": root / "scripts/Update.ps1",
         "ReleasePublicKey.xml": root / "scripts/ReleasePublicKey.xml",
+        "VERSION.txt": version_file,
         "licenses/Trainer.txt": root / "cheat-source/LICENSE",
         "licenses/VictorySDK.txt": root / "sdk-input/LICENSE",
         "licenses/ViceHook.txt": root / "vice-reference/LICENSE",

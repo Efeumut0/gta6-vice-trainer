@@ -17,7 +17,7 @@
 
 namespace {
 
-constexpr const char* mod_version = "0.13.0";
+constexpr const char* mod_version = TRAINER_VERSION;
 
 const victory_mod_host_api* host_api = nullptr;
 const victory_game_api* game = nullptr;

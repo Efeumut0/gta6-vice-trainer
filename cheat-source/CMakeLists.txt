@@ -22,8 +22,9 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(gta6_mod_sdk)
 
 add_library(cheat_menu_mod SHARED src/mod.cpp)
+set(TRAINER_VERSION "0.13.0" CACHE STRING "Trainer release version")
 target_include_directories(cheat_menu_mod PRIVATE "${gta6_mod_sdk_SOURCE_DIR}/include")
-target_compile_definitions(cheat_menu_mod PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_definitions(cheat_menu_mod PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX TRAINER_VERSION="${TRAINER_VERSION}")
 target_compile_options(cheat_menu_mod PRIVATE /W4 /EHsc /utf-8) # vehicle_names.h holds UTF-8 text
 set_target_properties(cheat_menu_mod PROPERTIES OUTPUT_NAME "GTA6ViceTrainer")
 

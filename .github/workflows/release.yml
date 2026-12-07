@@ -44,6 +44,7 @@ jobs:
         run: |
           ./scripts/sign.ps1
           ./scripts/verify-release.ps1
+          ./scripts/test-update.ps1
       - name: Publish release ZIP and manifest
         shell: pwsh
         env:
