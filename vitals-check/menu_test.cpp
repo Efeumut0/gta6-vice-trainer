@@ -6,7 +6,11 @@
 #include <vector>
 #include <string>
 #include <limits>
+#include <set>
+#include <source_location>
 static std::vector<victory_menu_item> rows;
+static std::set<std::string> binding_ids;
+static const int* settings_page=nullptr;
 static victory_menu_api menu{};
 static victory_game_api game{};
 static victory_wanted_status wanted{};
@@ -16,7 +20,9 @@ static uint32_t catalogType = 42;
 static const char* catalogName="Shotgun";
 static uint32_t hour=23, minute=45;
 static victory_vec3 position{1,2,3};
-static void require(bool ok){if(!ok) std::exit(1);}
+static void require(bool ok,const std::source_location at=std::source_location::current()){
+    if(!ok){std::fprintf(stderr,"menu check failed at line %u\n",at.line());std::exit(1);}
+}
 static auto& find(const char* label){
     for(auto& r:rows)if(!std::strcmp(r.label,label))return r;
     std::exit(2);
@@ -32,7 +38,11 @@ int wmain(int argc,wchar_t** argv){
     host.menu=[]()->const victory_menu_api*{return &menu;};
     host.log=[](victory_mod_log_level,const char*){};
     menu.add_info=[](void(*)(void*,char*,size_t),void*){return 1;};
-    menu.add_item=[](const victory_menu_item* r){rows.push_back(*r);return 1;};
+    menu.add_item=[](const victory_menu_item* r){
+        rows.push_back(*r);
+        if(r->binding_id) require(binding_ids.insert(r->binding_id).second);
+        return 1;
+    };
     menu.set_status=[](victory_menu_tone,const char* msg){message=msg;};
     menu.is_open=[](){return 0;};
     game.player_position=[](victory_vec3* v){*v=position;return VICTORY_GAME_OK;};
@@ -161,5 +171,24 @@ int wmain(int argc,wchar_t** argv){
     require(focus==0);
     activate("Odağı yenile");
     require(message=="Odak yenileme bu oturumda hazır değil");
-    std::printf("Installed menü passed category, save slot, Skyfall and undo checks (%zu registered rows)\n",rows.size());
+    const auto row_count=rows.size();
+    rows.clear();
+    binding_ids.clear();
+    menu.struct_size=sizeof(menu);
+    menu.add_settings=[](const int* page,int settings){
+        require(settings==5);
+        settings_page=page;
+    };
+    menu.translate=[](const char* text)->const char*{
+        if(!std::strcmp(text,"Odak yenileme bu oturumda hazır değil")) return "Focus restoration is unavailable in this session.";
+        return text;
+    };
+    query()->on_load(&host);
+    require(settings_page && *settings_page==0);
+    require(find("Kategori").tab_count==6 && binding_ids.size()==row_count-1);
+    find("Kategori").on_adjust(nullptr,-1,0,0);
+    require(*settings_page==5);
+    activate("Odağı yenile");
+    require(message=="Focus restoration is unavailable in this session.");
+    std::printf("Menu tests passed (%zu action shortcut IDs and six categories)\n",binding_ids.size());
 }

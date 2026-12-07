@@ -1,12 +1,15 @@
-Windows x64. Use the ZIP named GTA6ViceTrainer-v0.13.0-win-x64.zip for installation.
+Windows x64. Download the win-x64 ZIP for installation.
+
+- Settings adds Turkish and English menus. Switching languages takes effect immediately.
+- Remap menu controls or assign a shortcut to any trainer action. Action shortcuts apply
+  the chosen value and can work while the menu is closed. Choices are saved across sessions.
 
 - GTA 6 Vice Trainer branding and a draggable F5 overlay that keeps its
   position until the game closes.
 - Keyboard and mouse controls, including Q/E category switching.
 - Vehicle actions can use a camera-selected target, with separate door lock,
   ignition, alarm activity, and tracker indicators.
-- Owner-reported gameplay tests passed on LARP and on locally installed
-  Darner and JustCity builds. This release targets game build 1.0.2.1.
+- This release targets Xbox Scarlett game build 1.0.2.1 (1794606036).
 - The package includes Update.ps1 for verifying and installing signed releases
   after the game closes. The updater starts from PowerShell.
 

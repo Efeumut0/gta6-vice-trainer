@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -22,6 +21,20 @@ constexpr const char* mod_version = TRAINER_VERSION;
 const victory_mod_host_api* host_api = nullptr;
 const victory_game_api* game = nullptr;
 const victory_menu_api* menu = nullptr;
+bool settings_available=false;
+const char* local_text(const char* text) {
+    if(!text || !menu || menu->struct_size<offsetof(victory_menu_api,translate)+sizeof(menu->translate) || !menu->translate)
+        return text;
+    return menu->translate(text);
+}
+
+const char* local_arg(const char* text) { return local_text(text); }
+template<class T> T local_arg(T value) { return value; }
+
+template<class... Args>
+void local_format(char* out,size_t size,const char* format,Args... args) {
+    std::snprintf(out,size,local_text(format),local_arg(args)...);
+}
 
 constexpr float teleport_height = 1.0f; // above the ground under the waypoint
 constexpr int money_step_small = 1000;
@@ -57,12 +70,10 @@ size_t selected_model = 0;
 float models_timer = 0.0f;
 bool spawn_pending = false;
 
-void set_status(victory_menu_tone tone, const char* format, ...) {
+template<class... Args>
+void set_status(victory_menu_tone tone, const char* format,Args... args) {
     char text[200];
-    va_list args;
-    va_start(args, format);
-    std::vsnprintf(text, sizeof(text), format, args);
-    va_end(args);
+    local_format(text,sizeof(text),format,args...);
     menu->set_status(tone, text);
 }
 
@@ -71,7 +82,7 @@ void format_money(char* out, size_t size, int64_t value) {
     char digits[32];
     const bool negative = value < 0;
     const uint64_t magnitude = negative ? 0ULL - static_cast<uint64_t>(value) : static_cast<uint64_t>(value);
-    std::snprintf(digits, sizeof(digits), "%llu", static_cast<unsigned long long>(magnitude));
+    local_format(digits, sizeof(digits), "%llu", static_cast<unsigned long long>(magnitude));
     const size_t length = std::strlen(digits);
     char grouped[48];
     size_t cursor = 0;
@@ -82,14 +93,14 @@ void format_money(char* out, size_t size, int64_t value) {
         grouped[cursor++] = digits[i];
     }
     grouped[cursor] = '\0';
-    std::snprintf(out, size, "%s$%s", negative ? "-" : "", grouped);
+    local_format(out, size, "%s$%s", negative ? "-" : "", grouped);
 }
 
 bool locked(victory_game_feature feature, char* out, size_t size) {
     if (game->available(feature)) {
         return false;
     }
-    std::snprintf(out, size, "KİLİTLİ");
+    local_format(out, size, "KİLİTLİ");
     return true;
 }
 
@@ -104,7 +115,7 @@ void refresh_info() {
 
 void VICTORY_MOD_CALL wallet_line(void*, char* out, size_t size) {
     if (wallet_result != VICTORY_GAME_OK) {
-        std::snprintf(out, size, "Cüzdan: %s",
+        local_format(out, size, "Cüzdan: %s",
             wallet_result == VICTORY_GAME_NO_PLAYER ? "karakter henüz hazır değil" : "kilitli");
         return;
     }
@@ -115,17 +126,17 @@ void VICTORY_MOD_CALL wallet_line(void*, char* out, size_t size) {
     if (wallet.accounts > 0) {
         char accounts[48];
         format_money(accounts, sizeof(accounts), wallet.accounts);
-        std::snprintf(out, size, "Nakit %s     Banka %s     Hesaplar %s", cash, bank, accounts);
+        local_format(out, size, "Nakit %s     Banka %s     Hesaplar %s", cash, bank, accounts);
     } else {
-        std::snprintf(out, size, "Nakit %s     Banka %s", cash, bank);
+        local_format(out, size, "Nakit %s     Banka %s", cash, bank);
     }
 }
 
 void VICTORY_MOD_CALL position_line(void*, char* out, size_t size) {
     if (player_position_valid) {
-        std::snprintf(out, size, "Konum  %.1f, %.1f, %.1f", player_position.x, player_position.y, player_position.z);
+        local_format(out, size, "Konum  %.1f, %.1f, %.1f", player_position.x, player_position.y, player_position.z);
     } else {
-        std::snprintf(out, size, "Konum  --");
+        local_format(out, size, "Konum  --");
     }
 }
 
@@ -255,9 +266,9 @@ void VICTORY_MOD_CALL god_value(void*, char* out, size_t size) {
     if (game->god_mode()) {
         victory_counters counters{};
         game->god_mode_counters(&counters);
-        std::snprintf(out, size, "AÇIK  (%u/%u engellendi)", counters.acted, counters.seen);
+        local_format(out, size, "AÇIK  (%u/%u engellendi)", counters.acted, counters.seen);
     } else {
-        std::snprintf(out, size, "KAPALI");
+        local_format(out, size, "KAPALI");
     }
 }
 
@@ -290,7 +301,7 @@ void VICTORY_MOD_CALL jam_activate(void*) {
 
 void VICTORY_MOD_CALL jam_value(void*, char* out, size_t size) {
     if (!jam_supported()) {
-        std::snprintf(out, size, "YENİ SDK GEREKLİ");
+        local_format(out, size, "YENİ SDK GEREKLİ");
         return;
     }
     if (locked(VICTORY_GAME_FEATURE_UNLIMITED_AMMO, out, size)) {
@@ -299,9 +310,9 @@ void VICTORY_MOD_CALL jam_value(void*, char* out, size_t size) {
     if (game->jam_guns()) {
         victory_counters counters{};
         game->jam_guns_counters(&counters);
-        std::snprintf(out, size, "AÇIK  (%u/%u boşaltıldı)", counters.acted, counters.seen);
+        local_format(out, size, "AÇIK  (%u/%u boşaltıldı)", counters.acted, counters.seen);
     } else {
-        std::snprintf(out, size, "KAPALI");
+        local_format(out, size, "KAPALI");
     }
 }
 
@@ -312,9 +323,9 @@ void VICTORY_MOD_CALL ammo_value(void*, char* out, size_t size) {
     if (game->unlimited_ammo()) {
         victory_counters counters{};
         game->unlimited_ammo_counters(&counters);
-        std::snprintf(out, size, "AÇIK  (%u/%u korundu)", counters.acted, counters.seen);
+        local_format(out, size, "AÇIK  (%u/%u korundu)", counters.acted, counters.seen);
     } else {
-        std::snprintf(out, size, "KAPALI");
+        local_format(out, size, "KAPALI");
     }
 }
 
@@ -396,17 +407,17 @@ void VICTORY_MOD_CALL wanted_value(void*, char* out, size_t size) {
     const bool readable = game->wanted_status(&wanted_status) == VICTORY_GAME_OK;
     switch (game->wanted_mode()) {
     case VICTORY_WANTED_NEVER:
-        std::snprintf(out, size, "<  Aranma kapalı  (%u suç, %u kovalamaca önlendi)  >", wanted_status.crimes_dropped,
+        local_format(out, size, "<  Aranma kapalı  (%u suç, %u kovalamaca önlendi)  >", wanted_status.crimes_dropped,
             wanted_status.chases_ended);
         break;
     case VICTORY_WANTED_HIDE_IDENTITY:
-        std::snprintf(out, size, "<  Kimlik gizli  (%u kayıt silindi)  >", wanted_status.identity_wipes);
+        local_format(out, size, "<  Kimlik gizli  (%u kayıt silindi)  >", wanted_status.identity_wipes);
         break;
     default:
         if (!readable) {
-            std::snprintf(out, size, "<  Normal  >");
+            local_format(out, size, "<  Normal  >");
         } else {
-            std::snprintf(out, size, wanted_status.police_engaged ? "<  Normal  (seviye %d, polis peşinde)  >"
+            local_format(out, size, wanted_status.police_engaged ? "<  Normal  (seviye %d, polis peşinde)  >"
                                                                  : "<  Normal  (seviye %d)  >", wanted_status.level);
         }
         break;
@@ -471,7 +482,7 @@ void VICTORY_MOD_CALL money_value(void*, char* out, size_t size) {
     }
     char money[48];
     format_money(money, sizeof(money), money_amount);
-    std::snprintf(out, size, "<  %s  >", money);
+    local_format(out, size, "<  %s  >", money);
 }
 
 // ---------------------------------------------------------------------------
@@ -527,17 +538,17 @@ std::string weapon_display_name(const victory_weapon_info& weapon) {
     };
     char missing[24]{};
     std::snprintf(missing,sizeof(missing),"Silah %08X",weapon.type);
-    if (_stricmp(raw,missing)==0) return "Adı bilinmeyen silah";
+    if (_stricmp(raw,missing)==0) return local_text("Adı bilinmeyen silah");
     std::string name(raw);
     for (const auto& term : terms)
-        if (_stricmp(raw,term.source)==0) return term.display;
+        if (_stricmp(raw,term.source)==0) return local_text(term.display);
     // Parentheses in a catalog name can describe the weapon after its proper name.
     auto start=name.rfind(" (");
     if(start!=std::string::npos && name.back()==')') {
         auto kind=name.substr(start+2,name.size()-start-3);
         for(const auto& term : terms)
             if(_stricmp(kind.c_str(),term.source)==0)
-                return name.substr(0,start)+" ("+term.display+")";
+                return name.substr(0,start)+" ("+local_text(term.display)+")";
     }
     return name;
 }
@@ -578,10 +589,10 @@ void VICTORY_MOD_CALL weapon_value(void*, char* out, size_t size) {
     const uint32_t count = game->weapon_count();
     victory_weapon_info weapon{};
     if (!count || game->weapon_info(selected_weapon % count, &weapon) != VICTORY_GAME_OK) {
-        std::snprintf(out, size, "yükleniyor...");
+        local_format(out, size, "yükleniyor...");
         return;
     }
-    std::snprintf(out, size, "<  %s  (%u/%u)  >", weapon_display_name(weapon).c_str(), selected_weapon % count + 1, count);
+    local_format(out, size, "<  %s  (%u/%u)  >", weapon_display_name(weapon).c_str(), selected_weapon % count + 1, count);
 }
 
 // The give runs on the game's next update; the game then equips through a deferred transaction.
@@ -600,7 +611,7 @@ void VICTORY_MOD_CALL supply_adjust(void*,int d,int,int) {
     supply_index=(supply_index+d+count)%count;
 }
 void VICTORY_MOD_CALL supply_value(void*,char* out,size_t n) {
-    std::snprintf(out,n,"< %s >",supplies[supply_index].label);
+    local_format(out,n,"< %s >",supplies[supply_index].label);
 }
 void VICTORY_MOD_CALL supply_activate(void*) {
     if (pending_supply>=0) { set_status(VICTORY_MENU_INFO,"Önceki eşya işlemi sürüyor"); return; }
@@ -715,6 +726,7 @@ int VICTORY_MOD_CALL spawn_visible(void*) {
 }
 
 void VICTORY_MOD_CALL spawn_activate(void*) {
+    if (!model_count) refresh_models();
     if (!model_count) {
         set_status(VICTORY_MENU_BAD, "Henüz araç modeli yok. Oyunun park halinde bir araç yerleştirmesini bekle");
         return;
@@ -740,14 +752,14 @@ void VICTORY_MOD_CALL spawn_adjust(void*, int direction, int, int) {
 
 void VICTORY_MOD_CALL spawn_value(void*, char* out, size_t size) {
     if (!model_count) {
-        std::snprintf(out, size, "model yüklenmedi");
+        local_format(out, size, "model yüklenmedi");
         return;
     }
     const spawnable_model& model = models[selected_model];
     if (model.name) {
-        std::snprintf(out, size, "<  %s  (%zu/%zu)  >", model.name, selected_model + 1, model_count);
+        local_format(out, size, "<  %s  (%zu/%zu)  >", model.name, selected_model + 1, model_count);
     } else {
-        std::snprintf(out, size, "<  model %u  (%zu/%zu)  >", model.id & 0x3FFFFF, selected_model + 1, model_count);
+        local_format(out, size, "<  model %u  (%zu/%zu)  >", model.id & 0x3FFFFF, selected_model + 1, model_count);
     }
 }
 
@@ -809,7 +821,7 @@ void VICTORY_MOD_CALL time_adjust(void*, int direction, int, int) {
 
 void VICTORY_MOD_CALL time_value(void*, char* out, size_t size) {
     if (!locked(VICTORY_GAME_FEATURE_WORLD_CLOCK, out, size)) {
-        std::snprintf(out, size, "<  %02d:00  >", world_hour);
+        local_format(out, size, "<  %02d:00  >", world_hour);
     }
 }
 
@@ -847,7 +859,7 @@ void VICTORY_MOD_CALL heal_player(void*) { request_vital(1); }
 void VICTORY_MOD_CALL restore_stamina(void*) { request_vital(2); }
 void VICTORY_MOD_CALL toggle_stamina(void*) { request_vital(3); }
 void VICTORY_MOD_CALL stamina_value(void*, char* out, size_t size) {
-    std::snprintf(out, size, "%s", vitals(4) ? "AÇIK" : (vitals(0) ? "KAPALI" : "BEKLE"));
+    local_format(out, size, "%s", vitals(4) ? "AÇIK" : (vitals(0) ? "KAPALI" : "BEKLE"));
 }
 
 void VICTORY_MOD_CALL refill_focus(void*) {
@@ -873,12 +885,12 @@ void VICTORY_MOD_CALL toggle_focus_lock(void*) {
 
 void VICTORY_MOD_CALL focus_lock_value(void*, char* out, size_t size) {
     const int state = focus_lock_state();
-    std::snprintf(out, size, "%s", state<0 ? "KİLİTLİ" : (state ? "AÇIK" : "KAPALI"));
+    local_format(out, size, "%s", state<0 ? "KİLİTLİ" : (state ? "AÇIK" : "KAPALI"));
 }
 
 void VICTORY_MOD_CALL select_slot(void*, int direction, int, int) { slot = (slot + direction + 3) % 3; }
 void VICTORY_MOD_CALL slot_name(void*, char* out, size_t n) {
-    std::snprintf(out, n, "%d / 3 - %s", slot+1, saved_spot_valid[slot] ? "kayıtlı" : "boş");
+    local_format(out, n, "%d / 3 - %s", slot+1, saved_spot_valid[slot] ? "kayıtlı" : "boş");
 }
 void VICTORY_MOD_CALL save_spot(void*) {
     victory_vec3 here{};
@@ -936,7 +948,14 @@ constexpr row rows[] = {
 };
 
 int current_page = extras::Home;
-constexpr const char* page_names[] = {"Ana menü", "Hareket", "Araç", "Oyuncu", "Dünya"};
+constexpr const char* page_names[] = {"Ana menü", "Hareket", "Araç", "Oyuncu", "Dünya", "Ayarlar"};
+constexpr const char* home_binding_ids[]={
+    "action.heal","action.restore_stamina","action.refill_focus","action.focus_lock","action.stamina_lock",
+    "action.waypoint","action.god","action.ammo","action.jam","action.wanted_mode","action.money",
+    "action.give_weapon","action.give_item","action.spawn_vehicle","action.save_position",
+    "action.load_position","action.undo_teleport","action.skyfall","action.set_time",
+};
+static_assert(std::size(home_binding_ids)==std::size(rows));
 struct ExtraRow { int id; int choice; };
 std::array<ExtraRow, extras::Count> extra_rows{};
 int pending_extra = -1;
@@ -950,10 +969,11 @@ int extra_control(int operation, int id=0, int option=0) {
     return control ? control(operation,id,option) : 0;
 }
 void VICTORY_MOD_CALL page_adjust(void*,int direction,int,int) {
-    current_page = (current_page + direction + extras::PageCount) % extras::PageCount;
+    const int pages=settings_available ? extras::PageCount : extras::Settings;
+    current_page = (current_page + direction + pages) % pages;
 }
 void VICTORY_MOD_CALL page_next(void*) { page_adjust(nullptr,1,0,0); }
-void VICTORY_MOD_CALL page_value(void*,char* out,size_t n){ std::snprintf(out,n,"< %s >",page_names[current_page]); }
+void VICTORY_MOD_CALL page_value(void*,char* out,size_t n){ local_format(out,n,"< %s >",page_names[current_page]); }
 int VICTORY_MOD_CALL main_visible(void* u){
     const auto* entry=static_cast<const row*>(u);
     return current_page==extras::Home && (!entry->visible || entry->visible(nullptr));
@@ -1057,12 +1077,12 @@ void VICTORY_MOD_CALL extra_value(void* u,char* out,size_t n) {
         const int mode=extra_control(3,0);
         const auto model=static_cast<uint32_t>(extra_control(3,1));
         const char* name=mode==1 ? vehicle_display_name(model) : nullptr;
-        if (name) std::snprintf(out,n,"%s",name);
-        else if (mode==1 && model) std::snprintf(out,n,"Araç %08X",model);
-        else std::snprintf(out,n,"%s",mode==2 ? "Hedef yok" : "Otomatik");
+        if (name) local_format(out,n,"%s",name);
+        else if (mode==1 && model) local_format(out,n,"Araç %08X",model);
+        else local_format(out,n,"%s",mode==2 ? "Hedef yok" : "Otomatik");
         return;
     }
-    if(spec.count)std::snprintf(out,n,spec.toggle ? "%s" : "< %s >",spec.choices[spec.toggle ? !!extra_control(1,state.id) : state.choice]);
+    if(spec.count)local_format(out,n,spec.toggle ? "%s" : "< %s >",spec.choices[spec.toggle ? !!extra_control(1,state.id) : state.choice]);
 }
 const char* VICTORY_MOD_CALL vehicle_target_description(void*) {
     const int mode=extra_control(3,0);
@@ -1071,7 +1091,7 @@ const char* VICTORY_MOD_CALL vehicle_target_description(void*) {
     static char description[192];
     const int lock=extra_control(3,2), alarm=extra_control(3,3), tracker=extra_control(3,4);
     const int ignition=extra_control(3,5);
-    std::snprintf(description,sizeof(description),"Kapı %s   Marş %s   Alarm %s   Takip %s",
+    local_format(description,sizeof(description),"Kapı %s   Marş %s   Alarm %s   Takip %s",
         lock<0 ? "belirsiz" : (lock ? "kilitli" : "açık"),
         ignition<0 ? "belirsiz" : (ignition ? "kilitli" : "açık"),
         alarm<0 ? "belirsiz" : (alarm ? "çalıyor" : "sessiz"),
@@ -1128,6 +1148,8 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
             "GTA 6 Vice Trainer için gta6-mod-sdk.dll dosyasını güncelle");
         return;
     }
+    settings_available=menu->struct_size>=offsetof(victory_menu_api,add_settings)+sizeof(menu->add_settings) && menu->add_settings;
+    current_page=extras::Home;
     menu->add_info(wallet_line, nullptr);
     menu->add_info(position_line, nullptr);
     victory_menu_item section{};
@@ -1135,7 +1157,7 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
     section.description="Sağ/sol ile kategori değiştir. Enter sonraki kategoriyi açar.";
     section.on_activate=page_next; section.on_adjust=page_adjust; section.value=page_value;
     section.tab_names=page_names;
-    section.tab_count=extras::PageCount;
+    section.tab_count=settings_available ? extras::PageCount : extras::Settings;
     section.active_tab=&current_page;
     menu->add_item(&section);
     for (const row& entry : rows) {
@@ -1149,6 +1171,7 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
         item.describe = entry.describe;
         item.visible = main_visible;
         item.user = const_cast<row*>(&entry);
+        item.binding_id=home_binding_ids[&entry-rows];
         menu->add_item(&item);
     }
     for(int order=0;order<extras::Count;++order) {
@@ -1161,17 +1184,20 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
         victory_menu_item item{};item.struct_size=sizeof(item);
         item.label=spec.label;item.description=spec.description;item.user=&state;
         item.visible=extra_visible;item.on_activate=extra_apply;item.on_adjust=(!spec.toggle && spec.count>1) ? extra_adjust : nullptr;item.value=extra_value;
+        const auto binding="action.extra."+std::to_string(i);
+        item.binding_id=binding.c_str();
         if (i==extras::SelectVehicleTarget) item.describe=vehicle_target_description;
         menu->add_item(&item);
     }
+    if(settings_available) menu->add_settings(&current_page,extras::Settings);
     char line[96];
-    std::snprintf(line, sizeof(line), "GTA 6 Vice Trainer %s yüklendi. F5 ile aç veya kapat", mod_version);
+    local_format(line, sizeof(line), "GTA 6 Vice Trainer %s yüklendi. F5 ile aç veya kapat", mod_version);
     host->log(VICTORY_MOD_LOG_INFO, line);
 }
 
 void VICTORY_MOD_CALL on_frame(const victory_mod_frame* frame) {
     if (!game || !menu) {
-        frame->draw_text(24.0f, 24.0f, 20.0f, 0xFF7A7AFF, "GTA 6 Vice Trainer için daha yeni bir SDK gerekiyor");
+        frame->draw_text(24.0f, 24.0f, 20.0f, 0xFF7A7AFF, local_text("GTA 6 Vice Trainer için daha yeni bir SDK gerekiyor"));
         return;
     }
     const float delta = frame->delta_seconds;

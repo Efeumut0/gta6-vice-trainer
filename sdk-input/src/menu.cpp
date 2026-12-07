@@ -10,8 +10,10 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <list>
 #include <string>
 #include <vector>
+#include "menu_preferences.h"
 
 namespace menu {
 namespace {
@@ -21,6 +23,7 @@ struct Item {
     std::string owner_name; // upper case, the panel's title while one mod owns every row
     std::string label;
     std::string description;
+    std::string binding_id;
     victory_menu_item callbacks{};
 };
 
@@ -75,6 +78,41 @@ struct PanelPosition {
     bool placed=false, dragging=false;
 } panel_position;
 
+using namespace menu_preferences;
+Preferences preferences;
+bool preferences_loaded=false;
+std::string capture_binding;
+bool capture_armed=false;
+
+struct Translation { std::string_view turkish; const char* english; };
+constexpr Translation translations[] = {
+#include "trainer_english.inc"
+};
+const char* VICTORY_MOD_CALL translate(const char* text) {
+    if(!text || !preferences.english) return text;
+    const auto it=std::ranges::find(translations,std::string_view(text),&Translation::turkish);
+    return it==std::end(translations) ? text : it->english;
+}
+std::string key_name(unsigned key) {
+    if(!key) return translate("Atanmamış");
+    if((key>='A' && key<='Z') || (key>='0' && key<='9')) return std::string(1,static_cast<char>(key));
+    if(key>=VK_F1 && key<=VK_F24) return "F"+std::to_string(key-VK_F1+1);
+    switch(key) {
+    case VK_LEFT: return "←"; case VK_RIGHT: return "→";
+    case VK_UP: return "↑"; case VK_DOWN: return "↓";
+    case VK_RETURN: return "Enter"; case VK_SHIFT: return "Shift";
+    case VK_SPACE: return translate("Boşluk");
+    case VK_CONTROL: return "Ctrl"; case VK_MENU: return "Alt";
+    }
+    wchar_t wide[64];
+    auto code=MapVirtualKeyW(key,MAPVK_VK_TO_VSC_EX);
+    const LONG scan=(code&0xff)<<16 | ((code&0xff00) ? 1<<24 : 0);
+    char utf8[128]{};
+    if(GetKeyNameTextW(scan,wide,static_cast<int>(std::size(wide))) &&
+        WideCharToMultiByte(CP_UTF8,0,wide,-1,utf8,sizeof(utf8),nullptr,nullptr)) return utf8;
+    return "VK "+std::to_string(key);
+}
+
 constexpr float title_size = 30.0f;
 constexpr float info_size = 19.0f;
 constexpr float row_size = 24.0f;
@@ -82,7 +120,6 @@ constexpr float row_height = 38.0f;
 constexpr float description_size = 17.0f;
 constexpr float padding = 28.0f;
 constexpr float notice_seconds = 6.0f;
-const char* const hint = "Yukarı/aşağı: seç   Sağ/sol: değiştir (Shift: büyük adım)   Enter: uygula   F5: kapat";
 
 uint32_t tone_color(victory_menu_tone tone) {
     return tone == VICTORY_MENU_GOOD ? 0x86EFACFF : (tone == VICTORY_MENU_BAD ? 0xFCA5A5FF : 0xFDE68AFF);
@@ -205,7 +242,7 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     const char* description) {
     targets.clear();
     hit_generation=generation; hit_width=frame->width; hit_height=frame->height;
-    const char* title = several_owners ? "MODLAR" : items.front().owner_name.c_str();
+    const char* title = several_owners ? translate("MODLAR") : items.front().owner_name.c_str();
     const float height = static_cast<float>(frame->height);
     const bool portrait = height >= 400.f;
     const float preferredWidth = std::clamp(frame->width * 0.52f, 450.f, 640.f);
@@ -231,7 +268,7 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     const float selected_width = text_width(frame,value_size,current.value);
     std::vector<std::string> lines;
     const float selectedRoom=room-(items[current.item].callbacks.on_adjust ? 54.f : 0.f);
-    if ((!tabs || selected!=0) && selected_width > 0 && selected_width + 14 + text_width(frame,name_size,items[current.item].label.c_str()) > selectedRoom) {
+    if ((!tabs || selected!=0) && selected_width > 0 && selected_width + 14 + text_width(frame,name_size,translate(items[current.item].label.c_str())) > selectedRoom) {
         std::string rest = current.value;
         while (!rest.empty()) {
             size_t end=0, space=0;
@@ -307,7 +344,7 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
             frame->draw_rect(tx,y,cell-2,tabsHeight-4,active ? 0x28535EFF : (hit.contains(pointer_x,pointer_y) ? headerInk : 0x172E39FF));
             if(active)frame->draw_rect(tx,y+tabsHeight-6,cell-2,2,selected==0 ? coral : lagoon);
             float size=spacious ? 16.f : 13.f;
-            const char* name=strip.tab_names[t];
+            const char* name=translate(strip.tab_names[t]);
             const float measured=text_width(frame,size,name);
             if(measured>cell-6)size*= (cell-6)/measured;
             draw_text(frame,tx+(cell-text_width(frame,size,name))/2,y+(tabsHeight-4-size)/2,size,active ? shell : lagoon,name);
@@ -324,8 +361,8 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
             frame->draw_rect(left+5,y-2,width-10,rowPitch+extra-1,0x234953FF);
             frame->draw_rect(left+5,y-2,3,rowPitch+extra-1,coral);
         }
-        const auto& label=items[rows[i].item].label;
-        const float label_width=text_width(frame,name_size,label.c_str());
+        const auto label=translate(items[rows[i].item].label.c_str());
+        const float label_width=text_width(frame,name_size,label);
         const bool adjustable=items[rows[i].item].callbacks.on_adjust!=nullptr;
         const float rowRoom=room-(adjustable ? 54.f : 0.f);
         const float valueRight=x+rowRoom;
@@ -375,13 +412,18 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
         draw_text(frame,x,y,15,0xCBD5E1FF,fit(rest,15,room).c_str());y+=20;
     }
     if(status!="Hazır" || !details) {
-        draw_text(frame,x,y,14,tone_color(status_tone),fit(status,14,room).c_str());y+=18;
+        draw_text(frame,x,y,14,tone_color(status_tone),fit(translate(status.c_str()),14,room).c_str());y+=18;
     }
     for(size_t i=0;i<info_count;++i){
         draw_text(frame,x,y,14,0xA7B0C0FF,fit(info_lines[i],14,room).c_str());y+=18;
     }
-    if(details)draw_text(frame,x,top+panel_h-20,14,0xA7B0C0FF,
-        fit("Q/E Sekme   ↑↓ Seç   ←→ Ayarla   Enter Uygula",14,room).c_str());
+    if(details) {
+        const auto shortcut=[&](ControlIndex i){return key_name(preferences.key(i));};
+        const auto keys=shortcut(PreviousTab)+"/"+shortcut(NextTab)+" "+translate("Sekme")+"   "+
+            shortcut(Up)+"/"+shortcut(Down)+" "+translate("Seç")+"   "+
+            shortcut(Left)+"/"+shortcut(Right)+" "+translate("Ayarla")+"   "+shortcut(Activate)+" "+translate("Uygula");
+        draw_text(frame,x,top+panel_h-20,14,0xA7B0C0FF,fit(keys,14,room).c_str());
+    }
 }
 
 int VICTORY_MOD_CALL api_add_item(const victory_menu_item* item) {
@@ -395,8 +437,10 @@ int VICTORY_MOD_CALL api_add_item(const victory_menu_item* item) {
     // Only the part of the struct the mod knows about; later fields stay null.
     std::memcpy(&added.callbacks, item, (std::min)(static_cast<size_t>(item->struct_size), sizeof(added.callbacks)));
     added.description = added.callbacks.description ? added.callbacks.description : "";
+    added.binding_id = added.callbacks.binding_id ? added.callbacks.binding_id : "";
     added.callbacks.label = nullptr; // the copies above are the ones used
     added.callbacks.description = nullptr;
+    added.callbacks.binding_id = nullptr;
     added.owner_name = current_name;
     items.push_back(std::move(added));
     recount_owners();
@@ -429,6 +473,102 @@ int VICTORY_MOD_CALL api_is_open() {
     return open ? 1 : 0;
 }
 
+struct SettingRow {
+    void* owner;
+    const int* current_page;
+    int settings_page;
+    std::string id;
+};
+std::list<SettingRow> setting_rows;
+bool settings_visible() {
+    return std::ranges::any_of(setting_rows,[](const SettingRow& row){return *row.current_page==row.settings_page;});
+}
+int VICTORY_MOD_CALL setting_visible(void* user) {
+    const auto& row=*static_cast<SettingRow*>(user);
+    return *row.current_page==row.settings_page;
+}
+void save_preferences(Preferences next) {
+    if(save(file(),next)) preferences=std::move(next);
+    else api_set_status(VICTORY_MENU_BAD,translate("Ayarlar kaydedilemedi"));
+}
+void VICTORY_MOD_CALL setting_activate(void* user) {
+    const auto& row=*static_cast<SettingRow*>(user);
+    if(row.id=="language") {
+        auto next=preferences;
+        next.english=!next.english;
+        status="Hazır";
+        save_preferences(std::move(next));
+    } else if(row.id=="reset") {
+        Preferences next;
+        next.english=preferences.english;
+        save_preferences(std::move(next));
+    } else {
+        capture_binding=row.id;
+        capture_armed=false;
+        status="Bir tuşa bas. Esc iptal eder, Backspace işlem kısayolunu kaldırır.";
+        status_tone=VICTORY_MENU_INFO;
+        status_age=0;
+    }
+}
+void VICTORY_MOD_CALL setting_adjust(void* user,int,int,int repeat) {
+    if(!repeat) setting_activate(user);
+}
+void VICTORY_MOD_CALL setting_value(void* user,char* out,size_t n) {
+    const auto& row=*static_cast<SettingRow*>(user);
+    if(row.id=="language") {
+        std::snprintf(out,n,"%s",preferences.english ? "English" : "Türkçe");
+    } else {
+        const auto name=row.id==capture_binding ? std::string(translate("Tuş bekleniyor")) : key_name(preferences.key(row.id));
+        std::snprintf(out,n,"%s",name.c_str());
+    }
+}
+void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page) {
+    if(!current_owner || !current_page || std::ranges::any_of(setting_rows,[](const SettingRow& row){return row.owner==current_owner;})) return;
+    if(!preferences_loaded) { preferences=load(file()); preferences_loaded=true; }
+    std::vector<std::pair<std::string,std::string>> actions;
+    for(const auto& item : items)
+        if(item.owner==current_owner && item.callbacks.on_activate && !item.binding_id.empty())
+            actions.emplace_back(item.binding_id,item.label);
+    const auto add=[&](const char* label,std::string id,const char* description) {
+        setting_rows.push_back({current_owner,current_page,settings_page,std::move(id)});
+        auto& row=setting_rows.back();
+        victory_menu_item item{};
+        item.struct_size=sizeof(item);
+        item.label=label; item.description=description; item.user=&row;
+        item.visible=setting_visible; item.on_activate=setting_activate;
+        if(row.id!="reset") item.value=setting_value;
+        if(row.id=="language") item.on_adjust=setting_adjust;
+        api_add_item(&item);
+    };
+    add("Dil","language","Menü dilini Türkçe ve İngilizce arasında değiştirir.");
+    add("Tuşları sıfırla","reset","Menü tuşlarını varsayılana döndürür ve işlem kısayollarını kaldırır.");
+    for(auto control : controls) add(control.label,control.id,"Seç ve yeni tuşa bas.");
+    for(const auto& [id,label] : actions) add(label.c_str(),id,"Seç ve yeni tuşa bas. Kısayol, işlemin seçili değerini uygular.");
+}
+
+void capture_key(const victory_mod_frame* frame) {
+    if(!capture_armed) {
+        for(unsigned key=1;key<255;++key) if(frame->key_down(key)) return;
+        capture_armed=true;
+        return;
+    }
+    for(unsigned key=1;key<255;++key) {
+        if(!frame->key_pressed(key)) continue;
+        if(key==VK_ESCAPE) { capture_binding.clear(); status="Hazır"; return; }
+        const bool remove=key==VK_BACK && capture_binding.starts_with("action.");
+        if(!remove && !allowed(key)) continue;
+        auto next=preferences;
+        if(!next.set(capture_binding,remove ? 0 : key)) {
+            api_set_status(VICTORY_MENU_BAD,translate("Bu tuş zaten atanmış"));
+            return;
+        }
+        capture_binding.clear();
+        status="Hazır";
+        save_preferences(std::move(next));
+        return;
+    }
+}
+
 const victory_menu_api menu_api = {
     sizeof(victory_menu_api),
     api_add_item,
@@ -436,6 +576,8 @@ const victory_menu_api menu_api = {
     api_set_status,
     api_notify,
     api_is_open,
+    translate,
+    api_add_settings,
 };
 
 } // namespace
@@ -447,6 +589,8 @@ void set_current(void* owner, const char* name) {
 
 void remove_owner(void* owner) {
     std::erase_if(items, [owner](const Item& item) { return item.owner == owner; });
+    std::erase_if(setting_rows,[owner](const SettingRow& row){return row.owner==owner;});
+    capture_binding.clear();
     std::erase_if(infos, [owner](const Info& info) { return info.owner == owner; });
     if (items.empty()) {
         open = false;
@@ -485,10 +629,25 @@ void frame(const victory_mod_frame* frame) {
     if (items.empty()) {
         return;
     }
-    if (frame->key_pressed(VK_F5)) {
+    const bool capturing=!capture_binding.empty();
+    if(capturing) capture_key(frame);
+    const auto pressed=[&](ControlIndex key){return !capturing && frame->key_pressed(preferences.key(key));};
+    if (pressed(Toggle) || (!capturing && frame->key_down(VK_CONTROL) && frame->key_pressed(VK_F5))) {
         open = !open;
         targets.clear(); horizontal={}; vertical={};
         panel_width_floor = 0.0f;
+    }
+    faulted_owner = nullptr;
+    if(!capturing && (!open || !settings_visible())) {
+        for(const auto& item : items) {
+            if(item.binding_id.empty() || !item.callbacks.on_activate) continue;
+            const auto key=preferences.key(item.binding_id);
+            if(!key || !frame->key_pressed(key)) continue;
+            const auto callbacks=item.callbacks;
+            call_mod(item.owner,call::activate,&callbacks,callbacks.user,nullptr);
+            if(faulted_owner) remove_owner(faulted_owner);
+            break;
+        }
     }
     if (!open || !pointer_down) panel_position.dragging=false;
     if (panel_position.dragging) {
@@ -497,7 +656,8 @@ void frame(const victory_mod_frame* frame) {
         panel_position.placed=true;
     }
     if (!open) {
-        draw_text(frame, 24.0f, static_cast<float>(frame->height) - 36.0f, 18.0f, 0xA7B0C0FF, "F5  Mod menüsü");
+        const auto shortcut=key_name(preferences.key(Toggle))+"  "+translate("Mod menüsü");
+        draw_text(frame, 24.0f, static_cast<float>(frame->height) - 36.0f, 18.0f, 0xA7B0C0FF, shortcut.c_str());
         return;
     }
 
@@ -519,7 +679,7 @@ void frame(const victory_mod_frame* frame) {
         if(tabs!=rows.end()) std::rotate(rows.begin(),tabs,tabs+1);
     };
     collect_rows();
-    const int category_step = frame->key_pressed('E') - frame->key_pressed('Q');
+    const int category_step = pressed(NextTab) - pressed(PreviousTab);
     if (category_step && !faulted_owner && !rows.empty() &&
         items[rows.front().item].callbacks.tab_count && items[rows.front().item].callbacks.on_adjust) {
         const auto& item = items[rows.front().item];
@@ -531,11 +691,11 @@ void frame(const victory_mod_frame* frame) {
         targets.clear();
         clear_status();
         if (!faulted_owner && generation == seen) collect_rows();
-    } else if (!rows.empty() && !faulted_owner) {
+    } else if (!capturing && !rows.empty() && !faulted_owner) {
         const auto previous_selection = selected;
         selected = (std::min)(selected, rows.size() - 1);
         bool held=false;
-        int step=axis_input(frame,vertical,VK_UP,VK_DOWN,&held);
+        int step=axis_input(frame,vertical,preferences.key(Up),preferences.key(Down),&held);
         bool activate=false;
         int adjust=0;
         if(!panel_position.dragging && hit_generation==generation && frame->width==hit_width && frame->height==hit_height) {
@@ -570,19 +730,19 @@ void frame(const victory_mod_frame* frame) {
         const victory_menu_item chosen = items[rows[selected].item].callbacks;
         void* const owner = items[rows[selected].item].owner;
         bool repeat = false;
-        const int keys=axis_input(frame,horizontal,VK_LEFT,VK_RIGHT,&repeat);
+        const int keys=axis_input(frame,horizontal,preferences.key(Left),preferences.key(Right),&repeat);
         const int direction=adjust ? adjust : keys;
         if (direction && chosen.on_adjust) {
             call_arguments arguments;
             arguments.direction = direction;
-            arguments.large = frame->key_down(VK_SHIFT) ? 1 : 0;
+            arguments.large = frame->key_down(preferences.key(LargeStep)) ? 1 : 0;
             arguments.repeat = repeat ? 1 : 0;
             call_mod(owner, call::adjust, &chosen, chosen.user, &arguments);
         }
-        if ((activate || frame->key_pressed(VK_RETURN)) && chosen.on_activate && !faulted_owner) {
+        if ((activate || pressed(Activate)) && chosen.on_activate && !faulted_owner) {
             call_mod(owner, call::activate, &chosen, chosen.user, nullptr);
         }
-        if(chosen.tab_count && (direction || activate || frame->key_pressed(VK_RETURN))) {
+        if(chosen.tab_count && (direction || activate || pressed(Activate))) {
             targets.clear();
             if (!faulted_owner && generation==seen) collect_rows();
         }
@@ -632,7 +792,7 @@ void frame(const victory_mod_frame* frame) {
     if (generation != seen || rows.empty()) {
         return; // rows changed under us: draw the new set on the next frame
     }
-    draw_panel(frame, rows, info_lines, description);
+    draw_panel(frame, rows, info_lines, translate(description));
 }
 
 const victory_menu_api* api() {

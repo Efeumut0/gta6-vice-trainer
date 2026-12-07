@@ -1,0 +1,93 @@
+#pragma once
+#include <Windows.h>
+#include <array>
+#include <charconv>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <string>
+#include <string_view>
+
+namespace menu_preferences {
+struct Control { const char* id; const char* label; unsigned key; };
+enum ControlIndex { Toggle, PreviousTab, NextTab, Up, Down, Left, Right, Activate, LargeStep };
+inline constexpr Control controls[] = {
+    {"menu.toggle","Menüyü aç / kapat",VK_F5},
+    {"menu.previous_tab","Önceki kategori",'Q'}, {"menu.next_tab","Sonraki kategori",'E'},
+    {"menu.up","Yukarı seç",VK_UP}, {"menu.down","Aşağı seç",VK_DOWN},
+    {"menu.left","Önceki değer",VK_LEFT}, {"menu.right","Sonraki değer",VK_RIGHT},
+    {"menu.activate","Seçili işlemi uygula",VK_RETURN}, {"menu.large_step","Büyük adım",VK_SHIFT},
+};
+
+inline bool allowed(unsigned key) {
+    return key>=VK_BACK && key<255 && key!=VK_ESCAPE && key!=VK_BACK && key!=VK_F9 &&
+        key!=VK_LSHIFT && key!=VK_RSHIFT && key!=VK_LCONTROL && key!=VK_RCONTROL &&
+        key!=VK_LMENU && key!=VK_RMENU;
+}
+
+struct Preferences {
+    bool english=false;
+    std::map<std::string,unsigned,std::less<>> keys;
+
+    Preferences() { for (auto control : controls) keys.emplace(control.id,control.key); }
+    unsigned key(std::string_view id) const {
+        const auto it=keys.find(id);
+        return it==keys.end() ? 0 : it->second;
+    }
+    unsigned key(ControlIndex index) const { return key(controls[index].id); }
+    bool set(std::string_view id,unsigned value) {
+        for (const auto& [other,key] : keys)
+            if (other!=id && value && key==value) return false;
+        keys.insert_or_assign(std::string(id),value);
+        return true;
+    }
+};
+
+inline std::filesystem::path file() {
+    wchar_t appdata[32768];
+    const auto size=GetEnvironmentVariableW(L"LOCALAPPDATA",appdata,static_cast<DWORD>(std::size(appdata)));
+    if(!size || size>=std::size(appdata)) return {};
+    return std::filesystem::path(appdata)/L"GTA6ViceTrainer"/L"settings.ini";
+}
+
+inline Preferences load(const std::filesystem::path& path) {
+    Preferences prefs;
+    std::ifstream input(path);
+    std::string line;
+    while(std::getline(input,line)) {
+        const auto split=line.find('=');
+        if(split==std::string::npos) continue;
+        const auto id=line.substr(0,split);
+        const auto text=line.substr(split+1);
+        if(id=="language") { prefs.english=text=="en"; continue; }
+        if(id.empty() || id.size()>80 || (!prefs.keys.contains(id) && !id.starts_with("action."))) continue;
+        unsigned key=0;
+        const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),key);
+        if(error==std::errc{} && end==text.data()+text.size() &&
+            (allowed(key) || (key==0 && id.starts_with("action.")))) prefs.keys[id]=key;
+    }
+    std::array<bool,256> used{};
+    for(const auto& [id,key] : prefs.keys) {
+        if(!key) continue;
+        if(used[key]) { Preferences defaults; defaults.english=prefs.english; return defaults; }
+        used[key]=true;
+    }
+    return prefs;
+}
+
+inline bool save(const std::filesystem::path& path,const Preferences& prefs) {
+    if(path.empty()) return false;
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(),error);
+    if(error) return false;
+    auto temporary=path;
+    temporary+=L".tmp";
+    std::ofstream output(temporary,std::ios::trunc);
+    output << "language=" << (prefs.english ? "en" : "tr") << '\n';
+    for(const auto& [id,key] : prefs.keys) output << id << '=' << key << '\n';
+    output.close();
+    if(output && MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) return true;
+    std::filesystem::remove(temporary,error);
+    return false;
+}
+}

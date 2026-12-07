@@ -71,6 +71,72 @@ static void interactions() {
     menu::pointer_input(200,200,false,0,true);tick();
     if(panelLeft!=0 || panelTop!=0)std::exit(25);
 }
+static void preferences_interactions() {
+    auto fixture=std::filesystem::temp_directory_path()/(L"vice-trainer-panel-"+std::to_wstring(GetCurrentProcessId()));
+    wchar_t previous[32768];
+    const auto length=GetEnvironmentVariableW(L"LOCALAPPDATA",previous,static_cast<DWORD>(std::size(previous)));
+    SetEnvironmentVariableW(L"LOCALAPPDATA",fixture.c_str());
+
+    menu::items.clear();
+    menu::selected=0;
+    menu::open=true;
+    auto* owner=reinterpret_cast<void*>(2);
+    menu::set_current(owner,"Trainer");
+    victory_menu_item action{};
+    action.struct_size=sizeof(action);
+    action.label="Canı doldur";
+    action.binding_id="action.heal";
+    action.on_activate=[](void*){++activations;};
+    action.visible=[](void*){return 0;};
+    menu::api()->add_item(&action);
+    int page=1;
+    menu::api()->add_settings(&page,1);
+    if(menu::items.size()!=13) std::exit(26);
+    victory_mod_frame f{};
+    f.width=1280;f.height=720;w=1280;h=720;
+    f.draw_rect=rect; f.draw_text=text; f.measure_text=measure; f.delta_seconds=.1f;
+    f.key_pressed=[](uint32_t k){return int(k==pressedKey);};
+    f.key_down=[](uint32_t k){return int(k==heldKey);};
+    const auto tick=[&](int key=0){pressedKey=key;menu::frame(&f);pressedKey=0;};
+    menu::pointer_input(-1,-1,false,0);
+    tick();
+    tick(VK_RETURN);
+    if(std::string(menu::api()->translate("Canı doldur"))!="Restore health") std::exit(27);
+
+    menu::selected=11; // Settings contains language, reset, nine controls and one action.
+    tick(VK_RETURN);
+    tick();
+    tick(VK_F5); // F5 is already assigned to opening the menu.
+    if(!menu::open || menu::capture_binding.empty() || menu::preferences.key("action.heal")) std::exit(28);
+    tick('K');
+    if(menu::preferences.key("action.heal")!='K' || !menu::capture_binding.empty()) std::exit(29);
+    tick(VK_F5);
+    const int before=activations;
+    tick('K');
+    if(menu::open || activations!=before+1) std::exit(30);
+    const auto saved=menu_preferences::load(menu_preferences::file());
+    if(!saved.english || saved.key("action.heal")!='K') std::exit(31);
+
+    tick(VK_F5);
+    menu::selected=2;
+    tick(VK_RETURN);
+    tick();
+    tick('P');
+    tick('P');
+    if(menu::open || menu::preferences.key(menu_preferences::Toggle)!='P') std::exit(32);
+    tick('P');
+    menu::selected=11;
+    tick(VK_RETURN);
+    tick();
+    tick(VK_BACK);
+    if(menu::preferences.key("action.heal")) std::exit(33);
+    menu::remove_owner(owner);
+    const auto path=menu_preferences::file();
+    std::filesystem::remove(path);
+    std::filesystem::remove(path.parent_path());
+    std::filesystem::remove(fixture);
+    SetEnvironmentVariableW(L"LOCALAPPDATA",length ? previous : nullptr);
+}
 int main(){
 for(int i=0;i<38;++i){menu::Item item{};item.label="Item "+std::to_string(i);item.owner_name="CHEAT MENU";menu::items.push_back(item);}
 std::vector<menu::Row> rows(38);for(size_t i=0;i<rows.size();++i){rows[i].item=i;strcpy_s(rows[i].value,"ON");}
@@ -90,4 +156,5 @@ for(auto [width,height]:{std::pair{320,200},{640,360},{864,776},{1280,720},{1920
     if(width>=1920 && panelWidth!=640)return 8;
 }
 interactions();puts("Tabs, arrows, row actions, wheel, close, drag and reopen passed");
+preferences_interactions();puts("Language, shortcut capture, duplicate prevention, remapping and persistence passed");
 puts("456 panel selections and six full-length selected values passed");}

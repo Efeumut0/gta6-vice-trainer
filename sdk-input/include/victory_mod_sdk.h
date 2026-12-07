@@ -239,6 +239,8 @@ typedef struct victory_menu_item {
     const char* const* tab_names;
     uint32_t tab_count;
     const int* active_tab;
+    /* Stable shortcut id, copied when the row is added. Null keeps it unbindable. */
+    const char* binding_id;
 } victory_menu_item;
 
 typedef struct victory_menu_api {
@@ -254,6 +256,8 @@ typedef struct victory_menu_api {
     /* A line at the top left of the screen for a few seconds, menu open or not. */
     void(VICTORY_MOD_CALL* notify)(victory_menu_tone tone, const char* utf8_text);
     int(VICTORY_MOD_CALL* is_open)(void);
+    const char*(VICTORY_MOD_CALL* translate)(const char* text);
+    void(VICTORY_MOD_CALL* add_settings)(const int* active_page, int settings_page);
 } victory_menu_api;
 
 typedef struct victory_mod_host_api {

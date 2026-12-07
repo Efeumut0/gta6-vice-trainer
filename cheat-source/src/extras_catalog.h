@@ -3,7 +3,7 @@
 namespace extras {
 // Parked vehicle selection checks live slots and round-trips entity references.
 inline constexpr bool vehicle_access_enabled = true;
-enum Page { Home, Movement, Vehicle, Player, World, PageCount };
+enum Page { Home, Movement, Vehicle, Player, World, Settings, PageCount };
 enum Id { Jump, Run, Launch, Step, Partner, Bring, Repair, Wash, Tyres, Flip, Boost, Stop, CarJump, Doors, Engine, Headlights, AutoRepair, Nearest, Kit, Stars, AllVitals, Clock, ShiftClock, FreezeClock, Slow, Weather, Gravity, Traffic, Peds, Scatter, Radio, Camera, Effects, RemoveTracker, DisableAlarm, SelectVehicleTarget, ClearVehicleTarget, Count };
 struct Feature { Page page; const char* label; const char* description; const char* choices[13]; int count; bool toggle; };
 inline constexpr Feature features[] = {
