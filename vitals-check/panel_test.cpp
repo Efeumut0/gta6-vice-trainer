@@ -299,6 +299,12 @@ static void preferences_interactions() {
     capture_updates=false;
     if(!displayed("Update available · v0.14.3") || !displayed("Trainer menu  |  Installed v0.14.2") ||
        displayed("v0.14.1 → v0.14.2") || displayed("v0.14.2 → v0.14.3")) std::exit(37);
+    // Automatic updates: off unless turned on, and kept through a save and a load.
+    auto stored=menu_preferences::load(menu_preferences::file());
+    if(stored.auto_update || menu::auto_updates_enabled()) std::exit(57);
+    stored.auto_update=true;
+    if(!menu_preferences::save(menu_preferences::file(),stored) ||
+       !menu_preferences::load(menu_preferences::file()).auto_update) std::exit(58);
     menu::remove_owner(owner);
     const auto path=menu_preferences::file();
     std::filesystem::remove(path);

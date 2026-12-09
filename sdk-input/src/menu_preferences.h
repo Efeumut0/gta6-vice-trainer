@@ -46,6 +46,9 @@ struct Preferences {
     bool discord_presence=true;
     int noclip_speed=20;   // metres per second, Shift triples it
     int freecam_speed=10;
+    // Whether the trainer looks for new releases by itself (3 s after start, then every 10 minutes).
+    // Off unless turned on; "Download update" checks on request either way.
+    bool auto_update=false;
     VersionDisplay version_display=VersionDisplay::StartupOnly;
     std::map<std::string,unsigned,std::less<>> keys;
 
@@ -101,6 +104,7 @@ inline Preferences load(const std::filesystem::path& path) {
             if(parse_int(text,value)) (id=="noclip_speed" ? prefs.noclip_speed : prefs.freecam_speed)=std::clamp(value,min_speed,max_speed);
             continue;
         }
+        if(id=="auto_update") { prefs.auto_update=text=="1" || text=="true"; continue; }
         if(id=="version_display") {
             if(text=="hint_only") prefs.version_display=VersionDisplay::HideVersionAfterLoad;
             else if(text=="always") prefs.version_display=VersionDisplay::Always;
@@ -150,6 +154,7 @@ inline bool save(const std::filesystem::path& path,const Preferences& prefs) {
     output << "discord_presence=" << (prefs.discord_presence ? "1" : "0") << '\n';
     output << "noclip_speed=" << prefs.noclip_speed << '\n';
     output << "freecam_speed=" << prefs.freecam_speed << '\n';
+    output << "auto_update=" << (prefs.auto_update ? "1" : "0") << '\n';
     output << "version_display=" << (prefs.version_display == VersionDisplay::HideVersionAfterLoad ? "hint_only"
         : (prefs.version_display == VersionDisplay::Always ? "always"
         : (prefs.version_display == VersionDisplay::Off ? "off" : "startup"))) << '\n';

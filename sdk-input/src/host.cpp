@@ -1676,6 +1676,7 @@ DWORD WINAPI start(LPVOID) {
     const bool external_requested = external_window_wanted();
     const bool render_hooks_installed = !external_requested && install_render_hooks();
     updater.configure(sdk_directory(),host_module);
+    updater.set_automatic(menu::auto_updates_enabled);
     menu::configure_updates(TRAINER_VERSION,[]{updater.start(true);});
     key_hook::start();
     load_mods();
