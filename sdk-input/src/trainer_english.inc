@@ -62,6 +62,8 @@
 {"Kapalıyken ışınlanma beklemesini ve aynı özelliğin art arda spamlama engelini kaldırır.","When off, removes teleport cooldowns and duplicate-action spam limits."},
 {"Discord durumu","Discord status"},
 {"Discord profilinde Grand Theft Auto VI ve Modded yazısını gösterir.","Show Grand Theft Auto VI with \"Modded\" on your Discord profile."},
+{"Otomatik güncelleme","Automatic updates"},
+{"Açıkken trainer yeni sürümleri kendisi arar ve indirir. Kapalıyken yalnızca Güncellemeyi indir ile güncellenir.","When on, the trainer looks for and downloads new versions by itself. When off, it updates only when you choose Download update."},
 {"Güncellemeyi indir","Download update"},
 {"Yeni sürüm varsa indirir. Kurulum oyun kapandıktan sonra yapılır.","Download a new version when available. Installation starts after the game closes."},
 {"Güncelleme kuruldu","Update installed"},

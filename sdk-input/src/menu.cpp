@@ -619,6 +619,10 @@ void VICTORY_MOD_CALL setting_activate(void* user) {
         auto& speed=speed_of(next,row.id);
         speed=speed>=max_speed ? 5 : (std::min)(max_speed,speed+5);
         save_preferences(std::move(next));
+    } else if(row.id=="auto_update") {
+        auto next=preferences;
+        next.auto_update=!next.auto_update;
+        save_preferences(std::move(next));
     } else if(row.id=="update") {
         if(request_update) request_update();
     } else if(row.id=="reset") {
@@ -678,6 +682,8 @@ void VICTORY_MOD_CALL setting_value(void* user,char* out,size_t n) {
         std::snprintf(out,n,"%s",translate(preferences.discord_presence ? "Açık" : "Kapalı"));
     } else if(speed_setting(row.id)) {
         std::snprintf(out,n,"< %d m/s >",speed_of(preferences,row.id));
+    } else if(row.id=="auto_update") {
+        std::snprintf(out,n,"%s",translate(preferences.auto_update ? "Açık" : "Kapalı"));
     } else {
         const auto name=row.id==capture_binding ? std::string(translate("Tuş bekleniyor")) : key_name(preferences.key(row.id));
         std::snprintf(out,n,"%s",name.c_str());
@@ -700,7 +706,7 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
         item.visible=setting_visible; item.on_activate=setting_activate;
         if(row.id!="reset" && row.id!="update") item.value=setting_value;
         if(row.id=="language" || row.id=="opacity" || row.id=="close_on_outside" || row.id=="version_display" || row.id=="spam_protection" ||
-            row.id=="discord_presence" || speed_setting(row.id)) item.on_adjust=setting_adjust;
+            row.id=="discord_presence" || row.id=="auto_update" || speed_setting(row.id)) item.on_adjust=setting_adjust;
         api_add_item(&item);
     };
     {
@@ -724,7 +730,10 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
     add("Discord durumu","discord_presence","Discord profilinde Grand Theft Auto VI ve Modded yazısını gösterir.");
     add("No clip hızı","noclip_speed","No clip uçuş hızı. Shift basılıyken üç katına çıkar.");
     add("Free cam hızı","freecam_speed","Free cam hareket hızı. Shift basılıyken üç katına çıkar.");
-    if(request_update) add("Güncellemeyi indir","update","Yeni sürüm varsa indirir. Kurulum oyun kapandıktan sonra yapılır.");
+    if(request_update) {
+        add("Otomatik güncelleme","auto_update","Açıkken trainer yeni sürümleri kendisi arar ve indirir. Kapalıyken yalnızca Güncellemeyi indir ile güncellenir.");
+        add("Güncellemeyi indir","update","Yeni sürüm varsa indirir. Kurulum oyun kapandıktan sonra yapılır.");
+    }
     section=ShortcutSettings;
     add("Tuşları sıfırla","reset","Menü tuşlarını varsayılana döndürür ve işlem kısayollarını kaldırır.");
     for(auto control : controls) add(control.label,control.id,"Seç ve yeni tuşa bas (Ctrl/Shift/Alt kombinasyonu desteklenir).");
@@ -864,6 +873,11 @@ void pointer_input(float x, float y, bool click, int wheel, bool down, bool clos
 
 bool is_open() { return open; }
 int transparency_percent() { return preferences.transparency; }
+
+bool auto_updates_enabled() {
+    if(!preferences_loaded) { preferences=load(file()); preferences_loaded=true; }
+    return preferences.auto_update;
+}
 
 void frame(const victory_mod_frame* frame) {
     auto clear_status = [] {

@@ -39,6 +39,7 @@ class Runner {
     bool manual_=false;
     bool terminal_=false;
     bool history_read_=false;
+    bool (*automatic_)()=nullptr;
     update_feed::Event last_event_{};
 
     static void clear_zone_identifier(const std::filesystem::path& path) {
@@ -75,6 +76,10 @@ class Runner {
 
 public:
     ~Runner() { if(process_) CloseHandle(process_); }
+
+    // Asked at each scheduled check (3 s after start, then every 10 minutes); one that answers
+    // false is skipped. A check asked for with start(true) runs either way. Unset: every one runs.
+    void set_automatic(bool (*automatic)()) { automatic_=automatic; }
 
     void configure(std::filesystem::path folder,HMODULE module) {
         folder_=std::move(folder);
@@ -172,7 +177,7 @@ public:
         }
         if(first_check_ && now>=first_check_) {
             first_check_=now+ms_until_next_ten_minutes();
-            if(!process_) start(false);
+            if(!process_ && (!automatic_ || automatic_())) start(false);
         }
         if(!process_ || now<next_poll_) return;
         next_poll_=now+200;
