@@ -5,6 +5,7 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
@@ -92,6 +93,11 @@ bool game_loaded=false;
 using namespace menu_preferences;
 Preferences preferences;
 bool preferences_loaded=false;
+// Read by the Discord presence thread. -1 until the preferences are loaded on the render thread.
+std::atomic<int> discord_presence_state{-1};
+void publish_preferences() {
+    discord_presence_state=preferences.discord_presence ? 1 : 0;
+}
 std::string capture_binding;
 bool capture_armed=false;
 std::string installed_version;
@@ -548,8 +554,10 @@ int VICTORY_MOD_CALL setting_visible(void* user) {
     return *row.current_page==row.settings_page;
 }
 void save_preferences(Preferences next) {
-    if(save(file(),next)) preferences=std::move(next);
-    else api_set_status(VICTORY_MENU_BAD,translate("Ayarlar kaydedilemedi"));
+    if(save(file(),next)) {
+        preferences=std::move(next);
+        publish_preferences();
+    } else api_set_status(VICTORY_MENU_BAD,translate("Ayarlar kaydedilemedi"));
 }
 void VICTORY_MOD_CALL setting_activate(void* user) {
     const auto& row=*static_cast<SettingRow*>(user);
@@ -575,6 +583,10 @@ void VICTORY_MOD_CALL setting_activate(void* user) {
         auto next=preferences;
         next.spam_protection=!next.spam_protection;
         save_preferences(std::move(next));
+    } else if(row.id=="discord_presence") {
+        auto next=preferences;
+        next.discord_presence=!next.discord_presence;
+        save_preferences(std::move(next));
     } else if(row.id=="update") {
         if(request_update) request_update();
     } else if(row.id=="reset") {
@@ -583,6 +595,7 @@ void VICTORY_MOD_CALL setting_activate(void* user) {
         next.transparency=preferences.transparency;
         next.close_on_outside_click=preferences.close_on_outside_click;
         next.spam_protection=preferences.spam_protection;
+        next.discord_presence=preferences.discord_presence;
         next.version_display=preferences.version_display;
         save_preferences(std::move(next));
     } else {
@@ -627,6 +640,8 @@ void VICTORY_MOD_CALL setting_value(void* user,char* out,size_t n) {
         std::snprintf(out,n,"%s",translate(mode));
     } else if(row.id=="spam_protection") {
         std::snprintf(out,n,"%s",translate(preferences.spam_protection ? "Açık" : "Kapalı"));
+    } else if(row.id=="discord_presence") {
+        std::snprintf(out,n,"%s",translate(preferences.discord_presence ? "Açık" : "Kapalı"));
     } else {
         const auto name=row.id==capture_binding ? std::string(translate("Tuş bekleniyor")) : key_name(preferences.key(row.id));
         std::snprintf(out,n,"%s",name.c_str());
@@ -634,7 +649,7 @@ void VICTORY_MOD_CALL setting_value(void* user,char* out,size_t n) {
 }
 void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page) {
     if(!current_owner || !current_page || std::ranges::any_of(setting_rows,[](const SettingRow& row){return row.owner==current_owner;})) return;
-    if(!preferences_loaded) { preferences=load(file()); preferences_loaded=true; }
+    if(!preferences_loaded) { preferences=load(file()); preferences_loaded=true; publish_preferences(); }
     std::vector<std::pair<std::string,std::string>> actions;
     for(const auto& item : items)
         if(item.owner==current_owner && item.callbacks.on_activate && !item.binding_id.empty())
@@ -647,7 +662,8 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
         item.label=label; item.description=description; item.user=&row;
         item.visible=setting_visible; item.on_activate=setting_activate;
         if(row.id!="reset" && row.id!="update") item.value=setting_value;
-        if(row.id=="language" || row.id=="opacity" || row.id=="close_on_outside" || row.id=="version_display" || row.id=="spam_protection") item.on_adjust=setting_adjust;
+        if(row.id=="language" || row.id=="opacity" || row.id=="close_on_outside" || row.id=="version_display" || row.id=="spam_protection" ||
+            row.id=="discord_presence") item.on_adjust=setting_adjust;
         api_add_item(&item);
     };
     add("Dil","language","Menü dilini Türkçe ve İngilizce arasında değiştirir.");
@@ -655,6 +671,7 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
     add("Dışarı tıklayınca kapat","close_on_outside","Menü dışına tıklandığında trainer penceresini kapatır.");
     add("Sol alt bilgi yazısı","version_display","Menü kapalıyken sol alttaki mod menüsü ve sürüm yazısının görünümünü seçer.");
     add("Spam koruması","spam_protection","Kapalıyken ışınlanma beklemesini ve aynı özelliğin art arda spamlama engelini kaldırır.");
+    add("Discord durumu","discord_presence","Discord profilinde Grand Theft Auto VI ve Modded yazısını gösterir.");
     add("Tuşları sıfırla","reset","Menü tuşlarını varsayılana döndürür ve işlem kısayollarını kaldırır.");
     if(request_update) add("Güncellemeyi indir","update","Yeni sürüm varsa indirir. Kurulum oyun kapandıktan sonra yapılır.");
     for(auto control : controls) add(control.label,control.id,"Seç ve yeni tuşa bas (Ctrl/Shift/Alt kombinasyonu desteklenir).");
@@ -707,6 +724,17 @@ const victory_menu_api menu_api = {
 };
 
 } // namespace
+
+bool discord_presence_enabled() {
+    int state=discord_presence_state.load();
+    if(state<0) {
+        // The trainer has not loaded the settings yet: read the saved choice directly.
+        int expected=-1;
+        discord_presence_state.compare_exchange_strong(expected,load(file()).discord_presence ? 1 : 0);
+        state=discord_presence_state.load();
+    }
+    return state!=0;
+}
 
 void set_current(void* owner, const char* name) {
     current_owner = owner;

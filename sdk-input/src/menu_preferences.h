@@ -43,6 +43,7 @@ struct Preferences {
     int transparency=0;
     bool close_on_outside_click=true;
     bool spam_protection=true;
+    bool discord_presence=true;
     VersionDisplay version_display=VersionDisplay::StartupOnly;
     std::map<std::string,unsigned,std::less<>> keys;
 
@@ -79,6 +80,7 @@ inline Preferences load(const std::filesystem::path& path) {
         if(id=="language") { prefs.english=text=="en"; continue; }
         if(id=="close_on_outside") { prefs.close_on_outside_click=text!="0" && text!="false"; continue; }
         if(id=="spam_protection") { prefs.spam_protection=text!="0" && text!="false"; continue; }
+        if(id=="discord_presence") { prefs.discord_presence=text!="0" && text!="false"; continue; }
         if(id=="version_display") {
             if(text=="hint_only") prefs.version_display=VersionDisplay::HideVersionAfterLoad;
             else if(text=="always") prefs.version_display=VersionDisplay::Always;
@@ -113,6 +115,7 @@ inline Preferences load(const std::filesystem::path& path) {
             defaults.transparency=prefs.transparency;
             defaults.close_on_outside_click=prefs.close_on_outside_click;
             defaults.spam_protection=prefs.spam_protection;
+            defaults.discord_presence=prefs.discord_presence;
             defaults.version_display=prefs.version_display;
             return defaults;
         }
@@ -133,6 +136,7 @@ inline bool save(const std::filesystem::path& path,const Preferences& prefs) {
     output << "transparency=" << prefs.transparency << '\n';
     output << "close_on_outside=" << (prefs.close_on_outside_click ? "1" : "0") << '\n';
     output << "spam_protection=" << (prefs.spam_protection ? "1" : "0") << '\n';
+    output << "discord_presence=" << (prefs.discord_presence ? "1" : "0") << '\n';
     output << "version_display=" << (prefs.version_display == VersionDisplay::HideVersionAfterLoad ? "hint_only"
         : (prefs.version_display == VersionDisplay::Always ? "always"
         : (prefs.version_display == VersionDisplay::Off ? "off" : "startup"))) << '\n';

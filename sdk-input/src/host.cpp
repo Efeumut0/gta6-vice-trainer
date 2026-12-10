@@ -10,6 +10,7 @@
 #include <victory_mod_sdk.h>
 
 #include "host.h"
+#include "discord_presence.h"
 #include "update_runner.h"
 
 #include <algorithm>
@@ -1669,6 +1670,7 @@ DWORD WINAPI start(LPVOID) {
     updater.configure(sdk_directory(),host_module);
     menu::configure_updates(TRAINER_VERSION,[]{updater.start(true);});
     load_mods();
+    discord_presence::start();
     sdk_log(VICTORY_MOD_LOG_INFO, "Victory Mod SDK host ready");
     if (render_hooks_installed) monitor_render_window();
     if (!stopping) {
@@ -1759,6 +1761,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
         }
     } else if (reason == DLL_PROCESS_DETACH) {
         stopping = true;
+        discord_presence::stop();
     }
     return TRUE;
 }

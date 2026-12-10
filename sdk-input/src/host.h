@@ -41,6 +41,8 @@ void configure_updates(const char* installed_version, void (*request)());
 void show_update(const update_feed::Event& event, bool manual);
 void set_game_loaded(bool loaded);
 const victory_menu_api* api();
+// The "Discord durumu" setting. Safe to call from any thread.
+bool discord_presence_enabled();
 
 } // namespace menu
 
