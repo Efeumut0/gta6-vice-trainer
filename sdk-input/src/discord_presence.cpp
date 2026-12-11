@@ -1,5 +1,5 @@
 // Shows the game's own Discord application (Grand Theft Auto VI) with "Modded" as the details
-// line while the "Discord durumu" setting is on. Talks to the local Discord client over its IPC
+// line, linked to the trainer's repository, while the "Discord durumu" setting is on. Talks to the local Discord client over its IPC
 // pipe; nothing goes to the network from here. When Discord is not running it retries quietly.
 #include "discord_presence.h"
 
@@ -144,7 +144,7 @@ bool set_activity(Pipe& pipe, bool show, unsigned nonce, bool quiet = false) {
     char payload[768];
     if (show) {
         std::snprintf(payload, sizeof(payload),
-            R"({"cmd":"SET_ACTIVITY","args":{"pid":%lu,"activity":{"details":"Modded","assets":{"large_image":"%s"}}},"nonce":"%u"})",
+            R"({"cmd":"SET_ACTIVITY","args":{"pid":%lu,"activity":{"details":"Modded","details_url":"https://github.com/Efeumut0/gta6-vice-trainer","assets":{"large_image":"%s"}}},"nonce":"%u"})",
             GetCurrentProcessId(), large_image, nonce);
     } else {
         std::snprintf(payload, sizeof(payload),
