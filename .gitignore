@@ -1,3 +1,7 @@
 /build/
 /dist/
 __pycache__/
+
+# Handoff notes live outside the repo
+AI_HANDOFF.md
+*HANDOFF*.md
