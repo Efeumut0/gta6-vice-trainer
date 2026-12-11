@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <windows.h>
 #include "../sdk-input/src/game/teleport_write.h"
 #include <cstdio>
@@ -140,7 +141,8 @@ int wmain(int argc,wchar_t** argv){
     require(std::string(value)=="<  Adı bilinmeyen silah (12345678)  (1/1)  >");
     catalogName="Shotgun";
     auto& cat=find("Kategori");
-    for(int count:{6,19,4,12}){
+    // Movement, Vehicle, Player and World also list their home rows; Player adds the weapon class rows.
+    for(int count:{13,19,25,13}){
         cat.on_activate(cat.user);
         int shown=0;for(const auto& r:rows)if(r.visible && r.visible(r.user))++shown;
         require(shown==count);
@@ -310,7 +312,12 @@ int wmain(int argc,wchar_t** argv){
     require(focus==0);
     activate("Odağı yenile");
     require(message=="Odak yenileme bu oturumda hazır değil");
+    // Every row has a shortcut id except the category strip and the copies of home rows on their pages.
+    const auto copies=std::count_if(rows.begin(),rows.end(),[](const victory_menu_item& r){return !r.binding_id;});
+    require(copies==1+22);
     const auto row_count=rows.size();
+    const auto shortcut_count=binding_ids.size();
+    require(shortcut_count==row_count-copies);
     rows.clear();
     binding_ids.clear();
     menu.struct_size=sizeof(menu);
@@ -324,7 +331,7 @@ int wmain(int argc,wchar_t** argv){
     };
     query()->on_load(&host);
     require(settings_page && *settings_page==0);
-    require(find("Kategori").tab_count==6 && binding_ids.size()==row_count-1);
+    require(find("Kategori").tab_count==6 && binding_ids.size()==shortcut_count);
     find("Kategori").on_adjust(nullptr,-1,0,0);
     require(*settings_page==5);
     activate("Odağı yenile");

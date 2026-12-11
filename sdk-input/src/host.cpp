@@ -11,6 +11,7 @@
 
 #include "host.h"
 #include "discord_presence.h"
+#include "pad_input.h"
 #include "update_runner.h"
 
 #include <algorithm>
@@ -646,6 +647,10 @@ void poll_keys() {
     for (size_t key = 0; key < current_keys.size(); ++key) {
         current_keys[key] = (GetAsyncKeyState(static_cast<int>(key)) & 0x8000) != 0;
     }
+    // Pads never show in GetAsyncKeyState: their buttons are given as VK_GAMEPAD_* keys.
+    const uint32_t pad = pad_input::buttons();
+    for (const auto& key : pad_input::keys)
+        if (key.vk < current_keys.size() && (pad & key.bit)) current_keys[key.vk] = true;
 }
 
 struct FrameResources {

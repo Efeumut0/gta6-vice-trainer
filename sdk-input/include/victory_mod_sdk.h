@@ -269,6 +269,9 @@ typedef struct victory_menu_api {
     const char*(VICTORY_MOD_CALL* translate)(const char* text);
     void(VICTORY_MOD_CALL* add_settings)(const int* active_page, int settings_page);
     int(VICTORY_MOD_CALL* spam_protection_enabled)(void);
+    /* A number from the General settings: "noclip_speed" and "freecam_speed" (metres per second).
+     * Returns 0 for an id it does not know. */
+    int(VICTORY_MOD_CALL* setting_number)(const char* id);
 } victory_menu_api;
 
 typedef struct victory_mod_host_api {

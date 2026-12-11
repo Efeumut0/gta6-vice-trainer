@@ -5,6 +5,7 @@
 
 #include "vehicle_names.h"
 #include "weapon_catalog_names.h"
+#include "weapon_classes.h"
 #include "extras_catalog.h"
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <cstring>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -752,7 +754,7 @@ std::string weapon_display_name(const victory_weapon_info& weapon) {
     return name;
 }
 
-void VICTORY_MOD_CALL weapon_activate(void*) {
+void give_weapon_at(uint32_t index) {
     if (!game->available(VICTORY_GAME_FEATURE_WEAPONS)) {
         set_status(VICTORY_MENU_BAD, "Silah verme bu oyun sürümünde kullanılamıyor (6AF783D4)");
         return;
@@ -762,7 +764,7 @@ void VICTORY_MOD_CALL weapon_activate(void*) {
         return;
     }
     victory_weapon_info weapon{};
-    if (game->weapon_info(selected_weapon, &weapon) != VICTORY_GAME_OK) {
+    if (game->weapon_info(index, &weapon) != VICTORY_GAME_OK) {
         set_status(VICTORY_MENU_INFO, "Silah listesi oyuna girince yüklenir");
         return;
     }
@@ -796,6 +798,56 @@ void VICTORY_MOD_CALL weapon_value(void*, char* out, size_t size) {
         return;
     }
     local_format(out, size, "<  %s  (%u/%u)  >", weapon_display_name(weapon).c_str(), selected_weapon % count + 1, count);
+}
+void VICTORY_MOD_CALL weapon_activate(void*) { give_weapon_at(selected_weapon); }
+
+// The Player page lists weapons by class (gta6master's classes); the home page keeps the whole list.
+int weapon_class = 0;
+uint32_t class_weapon = 0; // position inside the chosen class
+std::vector<uint32_t> class_members(int cls) {
+    std::vector<uint32_t> members;
+    const uint32_t count = game->weapon_count();
+    for (uint32_t i = 0; i < count; ++i) {
+        victory_weapon_info weapon{};
+        if (game->weapon_info(i, &weapon) == VICTORY_GAME_OK && weapon_classes::of(weapon.type) == cls) members.push_back(i);
+    }
+    return members;
+}
+void VICTORY_MOD_CALL weapon_class_adjust(void*, int direction, int, int) {
+    constexpr int classes = static_cast<int>(std::size(weapon_classes::names));
+    // Classes the game's list has nothing for are skipped.
+    for (int tries = 0; tries < classes; ++tries) {
+        weapon_class = (weapon_class + (direction > 0 ? 1 : classes - 1)) % classes;
+        if (!class_members(weapon_class).empty()) break;
+    }
+    class_weapon = 0;
+}
+void VICTORY_MOD_CALL weapon_class_value(void*, char* out, size_t size) {
+    if (locked(VICTORY_GAME_FEATURE_WEAPONS, out, size)) return;
+    local_format(out, size, "<  %s  (%u)  >", weapon_classes::names[weapon_class],
+        static_cast<unsigned>(class_members(weapon_class).size()));
+}
+void VICTORY_MOD_CALL class_weapon_activate(void*) {
+    const auto members = class_members(weapon_class);
+    if (members.empty()) { set_status(VICTORY_MENU_INFO, "Bu sınıfta silah yok"); return; }
+    give_weapon_at(members[class_weapon % members.size()]);
+}
+void VICTORY_MOD_CALL class_weapon_adjust(void*, int direction, int large, int) {
+    const auto count = static_cast<uint32_t>(class_members(weapon_class).size());
+    if (!count) return;
+    const uint32_t step = (std::min)(large ? 10u : 1u, count);
+    class_weapon = (class_weapon % count + count + (direction > 0 ? step : count - step)) % count;
+}
+void VICTORY_MOD_CALL class_weapon_value(void*, char* out, size_t size) {
+    if (locked(VICTORY_GAME_FEATURE_WEAPONS, out, size)) return;
+    const auto members = class_members(weapon_class);
+    victory_weapon_info weapon{};
+    if (members.empty() || game->weapon_info(members[class_weapon % members.size()], &weapon) != VICTORY_GAME_OK) {
+        local_format(out, size, game->weapon_count() ? "yok" : "yükleniyor...");
+        return;
+    }
+    local_format(out, size, "<  %s  (%u/%u)  >", weapon_display_name(weapon).c_str(),
+        static_cast<unsigned>(class_weapon % members.size() + 1), static_cast<unsigned>(members.size()));
 }
 
 // The give runs on the game's next update; the game then equips through a deferred transaction.
@@ -1458,6 +1510,23 @@ constexpr const char* home_binding_ids[]={
     "action.load_position","action.undo_teleport","action.skyfall","action.set_time",
 };
 static_assert(std::size(home_binding_ids)==std::size(rows));
+// The page each home row also shows on (the home page keeps all of them). -1: home only; the whole
+// weapon list is replaced there by the class rows.
+constexpr int home_row_pages[]={
+    extras::Player,extras::Player,extras::Player,extras::Player,extras::Player,
+    extras::Movement,extras::Player,extras::Player,extras::Player,extras::Player,extras::Player,
+    extras::Player,extras::Player,extras::Player,extras::Player,
+    -1,extras::Player,extras::Player,extras::Movement,
+    extras::Movement,extras::Movement,extras::Movement,extras::World,
+};
+static_assert(std::size(home_row_pages)==std::size(rows));
+struct CategoryRow { const row* entry; int page; };
+std::array<CategoryRow,std::size(rows)> category_rows{};
+int VICTORY_MOD_CALL category_visible(void* u){
+    const auto& c=*static_cast<CategoryRow*>(u);
+    return current_page==c.page && (!c.entry->visible || c.entry->visible(nullptr));
+}
+int VICTORY_MOD_CALL player_page_visible(void*){ return current_page==extras::Player; }
 std::array<ExtraRow, extras::Count> extra_rows{};
 int pending_extra = -1;
 int extra_control(int operation, int id=0, int option=0) {
@@ -1648,6 +1717,9 @@ void update_extra_result() {
         set_status(VICTORY_MENU_INFO,"Araç zıplama hızı sınırında");
         return;
     }
+    if(result==extras::FreecamTeleport+1){set_status(VICTORY_MENU_GOOD,"Free cam konumuna ışınlandın");return;}
+    if(result==extras::Relationship+1){set_status(VICTORY_MENU_GOOD,"İlişki puanı değişti");return;}
+    if(result==extras::CriminalRecord+1){set_status(VICTORY_MENU_GOOD,"Suç sicili seviyesi değişti");return;}
     if(result>0 && result<=extras::Count){set_status(VICTORY_MENU_INFO,"%s: komut işlendi",extras::features[result-1].label);return;}
     if (action==extras::RemoveTracker && result==-10) {
         set_status(VICTORY_MENU_INFO,"Araçta takip cihazı bulunamadı");
@@ -1663,7 +1735,10 @@ void update_extra_result() {
         result==-12?"Takip cihazının türü doğrulanamadı":result==-13?"Kapı veya motor kilidi açılamadı":
         result==-15?"Kameranın önünde doğrudan görünen araç bulunamadı":
         result==-16?"Araç hedefi artık geçerli değil. Tekrar seç veya hedefi bırak":
-        result==-14?"Sürücü koltuğu artık boş değil":result==-1?"Karakter hazır değil":"Bu işlem şu anda kullanılamıyor";
+        result==-14?"Sürücü koltuğu artık boş değil":
+        result==extras::freecam_off?"Önce free cam'i aç":result==extras::level_limit?"Suç sicili zaten sınırda (0-3)":
+        result==extras::relationship_locked?"İlişki puanı şu anda değiştirilemiyor":
+        result==extras::duplicate_request?"Önceki istek hâlâ sürüyor":result==-1?"Karakter hazır değil":"Bu işlem şu anda kullanılamıyor";
     if (tagged && action>=0 && action<extras::Count)
         set_status(VICTORY_MENU_BAD,"%s: %s",extras::features[action].label,why);
     else set_status(VICTORY_MENU_BAD,"%s",why);
@@ -1705,8 +1780,43 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
         item.binding_id=home_binding_ids[&entry-rows];
         menu->add_item(&item);
     }
+    // The same rows on their own pages, sharing the home row's state and shortcut.
+    for (const row& entry : rows) {
+        const size_t index=&entry-rows;
+        if (home_row_pages[index]<0) continue;
+        category_rows[index]={&entry,home_row_pages[index]};
+        victory_menu_item item{};
+        item.struct_size = sizeof(item);
+        item.label = entry.label;
+        item.description = entry.description;
+        item.on_activate = entry.on_activate;
+        item.on_adjust = entry.on_adjust;
+        item.value = entry.value;
+        item.describe = entry.describe;
+        item.visible = category_visible;
+        item.user = &category_rows[index];
+        menu->add_item(&item);
+        if (index==14) { // after the stash row: weapons by class
+            victory_menu_item cls{}; cls.struct_size=sizeof(cls);
+            cls.label="Silah sınıfı";
+            cls.description="Verilecek silah listesini sınıfa göre filtreler.";
+            cls.on_adjust=weapon_class_adjust; cls.value=weapon_class_value; cls.visible=player_page_visible;
+            cls.binding_id="action.weapon_class";
+            menu->add_item(&cls);
+            victory_menu_item give{}; give.struct_size=sizeof(give);
+            give.label="Silah ver";
+            give.description="Seçili sınıftaki silahı verir. Shift ile listede onar onar ilerlersin.";
+            give.on_activate=class_weapon_activate; give.on_adjust=class_weapon_adjust; give.value=class_weapon_value;
+            give.visible=player_page_visible;
+            give.binding_id="action.give_class_weapon";
+            menu->add_item(&give);
+        }
+    }
     for(int order=0;order<extras::Count;++order) {
-        const int i=order<2 ? extras::SelectVehicleTarget+order : order-2;
+        // The two vehicle target rows come first; the rest keep their catalog order.
+        const int rest=order-2;
+        const int i=order<2 ? extras::SelectVehicleTarget+order :
+            rest<extras::SelectVehicleTarget ? rest : rest+2;
         if (!extras::vehicle_access_enabled && i==extras::RemoveTracker) continue;
         bool startsAtNormal = i==extras::Run || i==extras::Weather || i==extras::Slow || i==extras::Gravity ||
             i==extras::Traffic || i==extras::Peds;
@@ -1772,6 +1882,15 @@ void VICTORY_MOD_CALL on_frame(const victory_mod_frame* frame) {
     const int current_spam_protection = spam_protection_on() ? 1 : 0;
     if (current_spam_protection != last_spam_protection && extra_control(4, current_spam_protection)) {
         last_spam_protection = current_spam_protection;
+    }
+    // No clip and free cam speeds from the General settings.
+    if (menu->struct_size >= offsetof(victory_menu_api, setting_number) + sizeof(menu->setting_number) && menu->setting_number) {
+        static int sent[2] = {-1, -1};
+        const char* ids[2] = {"noclip_speed", "freecam_speed"};
+        for (int i = 0; i < 2; ++i) {
+            const int speed = menu->setting_number(ids[i]);
+            if (speed > 0 && speed != sent[i] && extra_control(extras::set_speed, i, speed)) sent[i] = speed;
+        }
     }
     update_extra_result();
     update_wanted_reset();

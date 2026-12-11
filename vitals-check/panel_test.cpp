@@ -109,7 +109,7 @@ static void preferences_interactions() {
     SetEnvironmentVariableW(L"LOCALAPPDATA",fixture.c_str());
 
     menu::items.clear();
-    menu::selected=0;
+    menu::settings_section=0;menu::selected=1;
     menu::open=true;
     auto* owner=reinterpret_cast<void*>(2);
     menu::set_current(owner,"Trainer");
@@ -122,7 +122,7 @@ static void preferences_interactions() {
     menu::api()->add_item(&action);
     int page=1;
     menu::api()->add_settings(&page,1);
-    if(menu::items.size()!=18) std::exit(26);
+    if(menu::items.size()!=21) std::exit(26);
     victory_mod_frame f{};
     f.width=1280;f.height=720;w=1280;h=720;
     f.draw_rect=rect; f.draw_text=text; f.measure_text=measure; f.delta_seconds=.1f;
@@ -131,16 +131,27 @@ static void preferences_interactions() {
     const auto tick=[&](int key=0){pressedKey=key;menu::frame(&f);pressedKey=0;};
     menu::pointer_input(-1,-1,false,0);
     tick();
+    menu::selected=1; // row 0 is the General / Shortcuts strip
     if(std::string(menu::api()->translate("Canı doldur"))!="Restore health") std::exit(27);
     tick(VK_RETURN);
     if(std::string(menu::api()->translate("Canı doldur"))!="Canı doldur") std::exit(27);
     tick(VK_RETURN);
     if(std::string(menu::api()->translate("Canı doldur"))!="Restore health") std::exit(27);
-    menu::selected=1;
+    menu::settings_section=0;menu::selected=2;
     tick(VK_RIGHT);
     if(menu::preferences.transparency!=10) std::exit(27);
+    menu::selected=7;
+    tick(VK_RIGHT);
+    if(menu::preferences.noclip_speed!=25 || menu::api()->setting_number("noclip_speed")!=25 ||
+       menu_preferences::load(menu_preferences::file()).noclip_speed!=25) std::exit(53);
+    menu::selected=8;
+    for(int i=0;i<5;++i) tick(VK_LEFT);
+    if(menu::preferences.freecam_speed!=1 || menu::api()->setting_number("freecam_speed")!=1) std::exit(54);
+    menu::selected=0;
+    tick(VK_RIGHT);
+    if(menu::settings_section!=1) std::exit(55);
 
-    menu::selected=16; // Settings contains language, opacity, close_on_outside, version_display, spam_protection, discord_presence, reset, nine controls and one action.
+    menu::settings_section=1;menu::selected=11; // Shortcuts: strip, reset, nine controls, then the action.
     tick(VK_RETURN);
     tick();
     tick(VK_F5); // F5 is already assigned to opening the menu.
@@ -155,14 +166,14 @@ static void preferences_interactions() {
     if(!saved.english || saved.transparency!=10 || saved.key("action.heal")!='K') std::exit(31);
 
     tick(VK_F5);
-    menu::selected=7;
+    menu::settings_section=1;menu::selected=2;
     tick(VK_RETURN);
     tick();
     tick('P');
     tick('P');
     if(menu::open || menu::preferences.key(menu_preferences::Toggle)!='P') std::exit(32);
     tick('P');
-    menu::selected=16;
+    menu::settings_section=1;menu::selected=11;
     tick(VK_RETURN);
     tick();
     tick(VK_BACK);
@@ -207,7 +218,7 @@ static void preferences_interactions() {
     capture_updates=false;
     if(displayed("Trainer menu") || displayed("Installed v0.14.2")) std::exit(41);
     tick('P');
-    menu::selected=3;
+    menu::settings_section=0;menu::selected=4;
     tick(VK_RIGHT); // HideVersionAfterLoad
     tick('P');
     update_text.clear();
@@ -216,7 +227,7 @@ static void preferences_interactions() {
     capture_updates=false;
     if(!displayed("Trainer menu") || displayed("Installed v0.14.2")) std::exit(45);
     tick('P');
-    menu::selected=3;
+    menu::settings_section=0;menu::selected=4;
     tick(VK_RIGHT); // Always
     tick('P');
     update_text.clear();
@@ -230,25 +241,25 @@ static void preferences_interactions() {
     menu::pointer_input(-1,-1,false,0);
     if(menu::open) std::exit(43);
     tick('P');
-    menu::selected=2;
+    menu::settings_section=0;menu::selected=3;
     tick(VK_RETURN);
     menu::pointer_input(1270,710,true,0);
     tick();
     menu::pointer_input(-1,-1,false,0);
     if(!menu::open || menu::preferences.close_on_outside_click) std::exit(44);
-    menu::selected=4;
+    menu::settings_section=0;menu::selected=5;
     tick(VK_RETURN);
     if(menu::preferences.spam_protection || menu::api()->spam_protection_enabled()!=0) std::exit(46);
     if(!menu::preferences.discord_presence || !menu::discord_presence_enabled()) std::exit(50);
-    menu::selected=5;
+    menu::settings_section=0;menu::selected=6;
     tick(VK_RETURN);
     if(menu::preferences.discord_presence || menu::discord_presence_enabled() ||
        menu_preferences::load(menu_preferences::file()).discord_presence) std::exit(51);
-    menu::selected=5;
+    menu::settings_section=0;menu::selected=6;
     tick(VK_RIGHT);
     if(!menu::preferences.discord_presence || !menu::discord_presence_enabled() ||
        !menu_preferences::load(menu_preferences::file()).discord_presence) std::exit(52);
-    menu::selected=16;
+    menu::settings_section=1;menu::selected=11;
     tick(VK_RETURN);
     tick();
     heldKey=VK_CONTROL;

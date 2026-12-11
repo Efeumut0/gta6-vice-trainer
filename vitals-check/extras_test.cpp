@@ -3,10 +3,25 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 std::atomic<bool> ready{true};
 uint64_t currentId, failures, badId;
 bool entityAvailable=true;
 uint64_t nativeFailureCount(){return failures;}
+// The relationship object: a pointer at gameBase()+0x0A94B7A8 to fields at 0x188, 0x18C and 0x191.
+alignas(16) uint8_t relationshipObjectBytes[0x200]{};
+float relationshipValue=40.f;
+int relationshipGradeSet=-1;
+int criminalRaw=2, criminalTransitions=0;
+uint8_t* gameBase(){
+    static uint8_t* image=[]{
+        auto* bytes=new uint8_t[0x0A94B7A8+8]{};
+        const uintptr_t object=reinterpret_cast<uintptr_t>(relationshipObjectBytes);
+        std::memcpy(bytes+0x0A94B7A8,&object,sizeof(object));
+        return bytes;
+    }();
+    return image;
+}
 
 uint64_t args[32], xyz[2], weather, stars;
 int n;
@@ -80,6 +95,21 @@ VH_API uint64_t* nativeCall(){
     case 0x95BE623A0D24F67Eull: std::memcpy(cells,&vehicleVelocity,sizeof(vehicleVelocity));break;
     case 0x91692E90E3664484ull: if (!ignoreWrites) std::memcpy(&vehicleVelocity,args+2,sizeof(vehicleVelocity));break;
 
+    case 0x90E741FD01D39097ull: std::memcpy(cells,&relationshipValue,sizeof(float));break;
+    case 0xE511D254B392363Dull:
+        // The game keeps a value only inside the bounds and while unblocked.
+        if (!relationshipObjectBytes[0x191] && int(args[0])<=*reinterpret_cast<int*>(relationshipObjectBytes+0x188) &&
+            int(args[0])>=*reinterpret_cast<int*>(relationshipObjectBytes+0x18C)) relationshipValue=float(int(args[0]));
+        break;
+    case 0x3F29BC097139E9E0ull: relationshipGradeSet=int(args[0]);break;
+    case 0x6BB683FC651CCE47ull: cells[0]=0xD058819Fu;break;
+    case 0x6FD083FFCF8D1155ull: cells[0]=uint64_t(criminalRaw);break;
+    case 0x8E7E5529D775CC9Full: cells[0]=0;break;
+    case 0x708516B9C4A33070ull:
+        ++criminalTransitions;
+        if (!ignoreWrites) criminalRaw=uint32_t(args[1])==0xA03E7082u ? (criminalRaw==2?4:criminalRaw==4?5:7) :
+            (criminalRaw==7?5:criminalRaw==5?4:2);
+        break;
     case 0xDA47D31E9BE29968ull: cells[0]=entityAvailable?3:0;break;
     case 0x6C660BB25792A0F9ull: std::memcpy(cells,xyz,sizeof(xyz));break;
     case 0x4F1ED7B7E7660CD7ull:{
@@ -142,7 +172,8 @@ int main(){
     for(int id=0;id<Count;++id){
         int total=(std::max)(features[id].count,1);
         for(int opt=0;opt<total;++opt){
-            if (id==SelectVehicleTarget || id==Nearest) continue;
+            if (id==SelectVehicleTarget || id==Nearest || id==Relationship || id==CriminalRecord ||
+                id==Freecam || id==FreecamTeleport) continue;
             entityAvailable=id!=Launch;
             check(extraControl(0,id,opt)==1,id,opt);
             check(extraControl(0,id,opt)==0,id,opt);
@@ -297,6 +328,47 @@ int main(){
     for (size_t i=0; i<extension::maxQueueSize; ++i)
         check(extraControl(tagged_results,0,0)==(Clock+1)*256+128-9,Clock,3);
     check(extraControl(tagged_results,0,0)==0,Clock,4);
+    ignoreWrites=false;
+    // Relationship: the bounds are widened for the call and put back; the grade follows 250 ms later.
+    *reinterpret_cast<int*>(relationshipObjectBytes+0x188)=50;
+    *reinterpret_cast<int*>(relationshipObjectBytes+0x18C)=0;
+    relationshipObjectBytes[0x191]=1;
+    check(extraControl(submit_action,Relationship,2)==1,Relationship,2);
+    extension::tick(player);
+    check(extraControl(tagged_results,0,0)==0 && relationshipValue==100.f,Relationship,2);
+    check(*reinterpret_cast<int*>(relationshipObjectBytes+0x188)==50 && relationshipObjectBytes[0x191]==1,Relationship,2);
+    testMillis+=300;
+    extension::tick(player);
+    check(extraControl(tagged_results,0,0)==(Relationship+1)*256+128+Relationship+1 && relationshipGradeSet==3,Relationship,2);
+    check(extraControl(submit_action,Relationship,3)==1,Relationship,3);
+    extension::tick(player);testMillis+=300;extension::tick(player);
+    check(extraControl(tagged_results,0,0)==(Relationship+1)*256+128+Relationship+1 && relationshipValue==90.f,Relationship,3);
+    // Criminal record: one game event per step until the level reads back.
+    criminalRaw=2;
+    check(extraControl(submit_action,CriminalRecord,0)==1,CriminalRecord,0);
+    extension::tick(player);
+    check(extraControl(tagged_results,0,0)==0 && criminalRaw==4,CriminalRecord,0);
+    testMillis+=1600;
+    extension::tick(player);
+    check(extraControl(tagged_results,0,0)==(CriminalRecord+1)*256+128+CriminalRecord+1,CriminalRecord,0);
+    criminalRaw=2;
+    check(extraControl(submit_action,CriminalRecord,1)==1,CriminalRecord,1);
+    extension::tick(player);
+    check(extraControl(tagged_results,0,0)==(CriminalRecord+1)*256+128+level_limit,CriminalRecord,1);
+    // Free cam: teleporting needs the camera; the camera goes away when it is turned off.
+    check(extraControl(submit_action,FreecamTeleport,0)==1,FreecamTeleport,0);
+    extension::tick(player);
+    check(extraControl(tagged_results,0,0)==(FreecamTeleport+1)*256+128+freecam_off,FreecamTeleport,0);
+    check(extraControl(submit_action,Freecam,1)==1,Freecam,1);
+    extension::tick(player);extension::tick(player);
+    check(extraControl(tagged_results,0,0)==(Freecam+1)*256+128+Freecam+1 && extension::freecam.cam!=0,Freecam,1);
+    check(extraControl(submit_action,FreecamTeleport,0)==1,FreecamTeleport,1);
+    extension::tick(player);
+    check(extraControl(tagged_results,0,0)==(FreecamTeleport+1)*256+128+FreecamTeleport+1,FreecamTeleport,1);
+    check(extraControl(submit_action,Freecam,0)==1,Freecam,0);
+    extension::tick(player);
+    check(extraControl(tagged_results,0,0)==(Freecam+1)*256+128+Freecam+1 && extension::freecam.cam==0,Freecam,0);
+    check(extraControl(set_speed,0,40)==1 && extension::noclipSpeed==40 && extraControl(set_speed,1,0)==0,Noclip,0);
     ready=false;check(!extraControl(0,Clock,0),Clock,0);
     std::printf("%d action and state checks passed\n",checks);
 }

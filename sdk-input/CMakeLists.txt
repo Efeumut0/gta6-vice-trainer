@@ -24,6 +24,7 @@ FetchContent_MakeAvailable(minhook imgui)
 set(host_support_sources
     src/menu.cpp
     src/discord_presence.cpp
+    src/pad_input.cpp
     src/game/core.cpp
     src/game/focus.cpp
     src/game/wallet.cpp

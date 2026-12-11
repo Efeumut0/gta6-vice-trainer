@@ -5,6 +5,8 @@
 #include <deque>
 #include <mutex>
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
 #include "vehicle_target.inc"
 
 namespace extension {
@@ -99,6 +101,132 @@ void push(Entity e,float forward,float up) {
     ENTITY::SET_ENTITY_VELOCITY(e,{f.x*forward,f.y*forward,up,0});
 }
 void move(Entity e,Vector3 pos) { ENTITY::SET_ENTITY_COORDS(e,pos,FALSE,FALSE,FALSE,FALSE,-1.f); }
+
+// Speeds come from the trainer's settings (extraControl set_speed), in metres per second.
+std::atomic<int> noclipSpeed{20}, freecamSpeed{10};
+bool keyHeld(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+// gta6master: Scarlett's GET_GAMEPLAY_CAM_ROT(2) gives radians (x pitch, z yaw). Should a build answer in
+// degrees, values outside the radian range show it and are converted from then on.
+bool cameraInDegrees = false;
+bool cameraRotation(float& pitch, float& yaw) {
+    const Vector3 r = CAM::GET_GAMEPLAY_CAM_ROT(2);
+    if (!std::isfinite(r.x) || !std::isfinite(r.z)) return false;
+    if (std::fabs(r.x) > 1.7f || std::fabs(r.z) > 6.4f) cameraInDegrees = true;
+    const float k = cameraInDegrees ? 0.017453292f : 1.0f;
+    pitch = r.x * k;
+    yaw = r.z * k;
+    return true;
+}
+// Direction of travel along the camera, as gta6master's noclip_tick computes it.
+Vector3 cameraStep(float pitch, float yaw, float forward, float side, float up, float distance) {
+    const float length = std::sqrt(forward * forward + side * side + up * up);
+    if (length <= 0.f) return {};
+    const float s = distance / length;
+    return {(-std::sin(yaw) * std::cos(pitch) * forward + std::cos(yaw) * side) * s,
+            (std::cos(yaw) * std::cos(pitch) * forward + std::sin(yaw) * side) * s,
+            (std::sin(pitch) * forward + up) * s, 0.f};
+}
+
+// Free camera: a script camera (CREATE_CAMERA with default_scripted_camera, RENDER_SCRIPT_CAMS) moved by
+// the trainer while the player is frozen, as ScriptHook VI's trainer documents it.
+constexpr Hash scriptedCamera = 0x019286A9u;
+constexpr Hash inputLookLR = 0xA987235Fu, inputLookUD = 0xD2047988u, inputMoveLR = 0x4D8FB4C1u, inputMoveUD = 0xFDA83190u;
+struct FreecamState {
+    int cam = 0;
+    Vector3 pos{};
+    float pitch = 0.f, yaw = 0.f;
+    Entity frozen{};
+    ULONGLONG last = 0;
+} freecam;
+bool freecamNatives() {
+    for (auto id : {0x15B993B9A8320786ull, 0x9EC7FF3778D6A435ull, 0x1B6BD1B0CCD7EE98ull, 0x611B6219061182BEull,
+                    0xF52878E69C20597Eull, 0x2802AEBAB1981F49ull, 0xF467A691A6ACDFDFull, 0xA7D6A859FDAD2D4Aull,
+                    0x294E68AB82610485ull, 0xACD84A9C13C36472ull})
+        if (!nativeExists(id)) return false;
+    return true;
+}
+void releaseFreecam() {
+    if (!freecam.cam) return;
+    CAM::RENDER_SCRIPT_CAMS(FALSE, FALSE, 0, TRUE, FALSE, 0);
+    if (freecam.frozen.valid() && freecam.frozen != noclipEntity && ENTITY::DOES_ENTITY_EXIST(freecam.frozen))
+        ENTITY::FREEZE_ENTITY_POSITION(freecam.frozen, FALSE);
+    CAM::DESTROY_CAM(freecam.cam, FALSE);
+    freecam = {};
+}
+
+ULONGLONG lastRagdoll = 0;
+
+// Relationship and criminal record: gta6master's player_progress (MIT), same natives and steps.
+constexpr uint64_t relationSet = 0xE511D254B392363Dull, relationGrade = 0x3F29BC097139E9E0ull,
+    relationGet = 0x90E741FD01D39097ull;
+constexpr uint64_t criminalScore = 0x4FA3A918D3A62600ull, criminalLevel = 0x6FD083FFCF8D1155ull,
+    criminalState = 0x8E7E5529D775CC9Full, criminalReset = 0xB99BA0E3611EFFBBull,
+    criminalTransition = 0x708516B9C4A33070ull;
+constexpr uint32_t storyCharacters[] = {0x2FE5AF54u, 0x257E5BACu}; // lucia, jason
+constexpr uint32_t playerLucia = 0xD058819Fu, playerJason = 0x072B3FF4u;
+constexpr uintptr_t relationshipRva = 0x0A94B7A8; // 1.0.2.1: the object the three relationship workers use
+bool readBytes(uintptr_t at, void* out, size_t size) {
+    __try { std::memcpy(out, reinterpret_cast<const void*>(at), size); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool writeBytes(uintptr_t at, const void* in, size_t size) {
+    __try { std::memcpy(reinterpret_cast<void*>(at), in, size); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+uintptr_t relationshipObject() {
+    uintptr_t object = 0;
+    return gameBase() && readBytes(reinterpret_cast<uintptr_t>(gameBase()) + relationshipRva, &object, sizeof(object)) ? object : 0;
+}
+struct RelationshipLimits { int high = 0, low = 0; uint8_t blocked = 0; };
+bool readLimits(uintptr_t object, RelationshipLimits& limits) {
+    return readBytes(object + 0x188, &limits.high, 4) && readBytes(object + 0x18C, &limits.low, 4) &&
+        readBytes(object + 0x191, &limits.blocked, 1);
+}
+void restoreLimits(uintptr_t object, const RelationshipLimits& limits) {
+    writeBytes(object + 0x188, &limits.high, 4);
+    writeBytes(object + 0x18C, &limits.low, 4);
+    writeBytes(object + 0x191, &limits.blocked, 1);
+}
+// The story bounds are widened only for the call, then put back; the value set stays.
+bool submitRelationship(int points, uintptr_t object) {
+    RelationshipLimits saved;
+    if (!readLimits(object, saved)) return false;
+    const int high = (std::max)(saved.high, points), low = (std::min)(saved.low, points);
+    const uint8_t open = 0;
+    const auto before = nativeFailureCount();
+    bool ok = writeBytes(object + 0x188, &high, 4) && writeBytes(object + 0x18C, &low, 4) &&
+        writeBytes(object + 0x191, &open, 1);
+    if (ok) vh::invoke<void>(relationSet, points, uint32_t{0});
+    restoreLimits(object, saved);
+    return ok && nativeFailureCount() == before;
+}
+bool submitGrade(int grade, uintptr_t object) {
+    RelationshipLimits saved;
+    if (!readLimits(object, saved)) return false;
+    const uint8_t open = 0;
+    const auto before = nativeFailureCount();
+    const bool ok = writeBytes(object + 0x191, &open, 1);
+    if (ok) vh::invoke<void>(relationGrade, grade);
+    writeBytes(object + 0x191, &saved.blocked, 1);
+    return ok && nativeFailureCount() == before;
+}
+struct RelationshipRequest { int points = -1; uintptr_t object = 0; ULONGLONG due = 0; } relationRequest;
+struct CriminalRequest {
+    bool active = false;
+    int character = 0, target = 0, steps = 0;
+    bool fallback = false;
+    ULONGLONG started = 0, due = 0;
+} criminalRequest;
+int currentCharacter() {
+    const auto hash = static_cast<uint32_t>(PLAYER::VI_GET_PLAYER_CHARACTER_HASH(PLAYER::GET_PLAYER_INDEX()));
+    return hash == playerLucia ? 0 : hash == playerJason ? 1 : -1;
+}
+// The game's record values 2, 4, 5 and 7 are the four levels gta6master shows as 0-3.
+int criminalLevelOf(int character, int* raw = nullptr) {
+    const int actual = vh::invoke<int>(criminalLevel, storyCharacters[character]);
+    if (raw) *raw = actual;
+    return actual == 2 ? 0 : actual == 4 ? 1 : actual == 5 ? 2 : actual == 7 ? 3 : -1;
+}
 void repair(::Vehicle v) {
     VEHICLE::SET_VEHICLE_FIXED(v);
     VEHICLE::SET_VEHICLE_ENGINE_HEALTH(v,1000.f);
@@ -445,14 +573,159 @@ int apply(Id id,int opt,Ped p) {
             break;
         }
         if (!nativeExists(0x294E68AB82610485ull) || !nativeExists(0xF6BAC47309907DF6ull) ||
-            !nativeExists(0x6C660BB25792A0F9ull) || !nativeExists(0xF467A691A6ACDFDFull) ||
+            !nativeExists(0x6C660BB25792A0F9ull) || !nativeExists(0xA7D6A859FDAD2D4Aull) ||
             !nativeExists(0xEB31C3C7A18DFDD6ull) || !nativeExists(0x53E25C7ADC65CCAEull)) return -6;
         break;
+    case Freecam:
+        if (!opt) { releaseFreecam(); break; }
+        if (!freecamNatives()) return -6;
+        break; // the camera is made on the next tick
+    case FreecamTeleport: {
+        if (!freecam.cam || !activeOptions[Freecam]) return freecam_off;
+        if (!finitePosition(freecam.pos) || !nativeExists(0x53E25C7ADC65CCAEull)) return -6;
+        Entity mover = PED::GET_VEHICLE_PED_IS_USING(p, FALSE);
+        if (!mover.valid() || !ENTITY::DOES_ENTITY_EXIST(mover)) mover = p;
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(mover, freecam.pos, FALSE, FALSE, FALSE, -1.f);
+        break;
+    }
+    case NoRagdoll:
+        if (!nativeExists(0xA95AB1D54ED7C88Full)) return -6;
+        PED::SET_PED_CAN_RAGDOLL(p, opt ? FALSE : TRUE);
+        lastRagdoll = GetTickCount64();
+        break;
+    case Relationship: {
+        if (relationRequest.points >= 0) return duplicate_request;
+        if (!nativeExists(relationSet) || !nativeExists(relationGrade) || !nativeExists(relationGet)) return -6;
+        const uintptr_t object = relationshipObject();
+        if (!object) return -6;
+        const float now = vh::invoke<float>(relationGet);
+        if (!std::isfinite(now)) return -6;
+        constexpr int steps[] = {10, 25, 0, -10, -25, 0};
+        const int current = static_cast<int>(std::lround(now));
+        const int points = opt == 2 ? 100 : opt == 5 ? 0 : std::clamp(current + steps[opt], 0, 100);
+        if (!submitRelationship(points, object)) return -6;
+        relationRequest = {points, object, GetTickCount64() + 250};
+        activeOptions[id] = opt;
+        return deferred; // finished by tick once the grade follows
+    }
+    case CriminalRecord: {
+        if (criminalRequest.active) return duplicate_request;
+        for (auto native : {criminalScore, criminalLevel, criminalState, criminalReset, criminalTransition})
+            if (!nativeExists(native)) return -6;
+        const int character = currentCharacter();
+        if (character < 0) return -1;
+        const int level = criminalLevelOf(character);
+        if (level < 0) return -6;
+        const int target = level + (opt ? -1 : 1);
+        if (target < 0 || target > 3) return level_limit;
+        const auto now = GetTickCount64();
+        criminalRequest = {true, character, target, 0, false, now, now};
+        activeOptions[id] = opt;
+        return deferred;
+    }
     default: return -6;
     }
     if(nativeFailureCount()!=failuresBefore)return -6;
     activeOptions[id]=opt;
     return int(id)+1;
+}
+void tickFreecam(Ped p) {
+    if (!activeOptions[Freecam]) { releaseFreecam(); return; }
+    Entity mover = PED::GET_VEHICLE_PED_IS_USING(p, FALSE);
+    if (!mover.valid() || !ENTITY::DOES_ENTITY_EXIST(mover)) mover = p;
+    const auto now = GetTickCount64();
+    if (!freecam.cam) {
+        const auto before = nativeFailureCount();
+        const int cam = CAM::CREATE_CAMERA(scriptedCamera, TRUE);
+        float pitch = 0.f, yaw = 0.f;
+        const Vector3 pos = CAM::GET_GAMEPLAY_CAM_COORD();
+        if (nativeFailureCount() != before || !cam || !finitePosition(pos) || !cameraRotation(pitch, yaw)) {
+            if (cam && nativeFailureCount() == before) CAM::DESTROY_CAM(cam, FALSE);
+            activeOptions[Freecam] = 0;
+            logLine("Free camera: the game made no camera");
+            completeAction(Freecam, -6);
+            return;
+        }
+        freecam = {cam, pos, pitch, yaw, mover, now};
+        if (nativeExists(0x311391AF095691A5ull) && nativeExists(0x77262BD6D89991A6ull)) {
+            const float fov = CAM::GET_GAMEPLAY_CAM_FOV();
+            if (std::isfinite(fov) && fov > 1.f && fov < 170.f) CAM::SET_CAM_FOV(cam, fov);
+        }
+        ENTITY::FREEZE_ENTITY_POSITION(mover, TRUE);
+        CAM::SET_CAM_ACTIVE(cam, TRUE);
+        CAM::RENDER_SCRIPT_CAMS(TRUE, FALSE, 0, TRUE, FALSE, 0);
+    } else {
+        if (freecam.frozen != mover) {
+            // Got in or out of a vehicle: hold the new body instead.
+            if (freecam.frozen.valid() && freecam.frozen != noclipEntity && ENTITY::DOES_ENTITY_EXIST(freecam.frozen))
+                ENTITY::FREEZE_ENTITY_POSITION(freecam.frozen, FALSE);
+            freecam.frozen = mover;
+            ENTITY::FREEZE_ENTITY_POSITION(mover, TRUE);
+        }
+        const float dt = std::clamp(static_cast<float>(now - freecam.last) * 0.001f, 0.001f, 0.2f);
+        freecam.last = now;
+        // Look and move from the game's own controls (mouse and pad), plus the no-clip keys.
+        constexpr float turn = 1.5707964f; // 90 degrees a second at full deflection
+        const float lookX = PAD::GET_CONTROL_NORMAL(0, inputLookLR), lookY = PAD::GET_CONTROL_NORMAL(0, inputLookUD);
+        if (std::isfinite(lookX)) freecam.yaw -= lookX * turn * dt;
+        if (std::isfinite(lookY)) freecam.pitch = std::clamp(freecam.pitch - lookY * turn * dt, -1.55f, 1.55f);
+        float forward = (keyHeld('W') ? 1.0f : 0.0f) - (keyHeld('S') ? 1.0f : 0.0f);
+        float side = (keyHeld('D') ? 1.0f : 0.0f) - (keyHeld('A') ? 1.0f : 0.0f);
+        const float up = (keyHeld(VK_SPACE) ? 1.0f : 0.0f) - (keyHeld(VK_CONTROL) ? 1.0f : 0.0f);
+        const float padForward = -PAD::GET_CONTROL_NORMAL(0, inputMoveUD), padSide = PAD::GET_CONTROL_NORMAL(0, inputMoveLR);
+        if (forward == 0.f && std::isfinite(padForward)) forward = padForward;
+        if (side == 0.f && std::isfinite(padSide)) side = padSide;
+        const float distance = static_cast<float>(freecamSpeed.load()) * (keyHeld(VK_SHIFT) ? 3.0f : 1.0f) * dt;
+        const Vector3 d = cameraStep(freecam.pitch, freecam.yaw, forward, side, up, distance);
+        const Vector3 next{freecam.pos.x + d.x, freecam.pos.y + d.y, freecam.pos.z + d.z, 0.f};
+        if (finitePosition(next)) freecam.pos = next;
+    }
+    const float k = cameraInDegrees ? 57.29578f : 1.0f;
+    CAM::SET_CAM_COORD(freecam.cam, freecam.pos, FALSE);
+    CAM::SET_CAM_ROT(freecam.cam, Vector3{freecam.pitch * k, 0.f, freecam.yaw * k, 0.f}, 2, FALSE);
+}
+void tickProgress(Ped) {
+    const auto now = GetTickCount64();
+    if (relationRequest.points >= 0 && now >= relationRequest.due) {
+        const auto request = relationRequest;
+        relationRequest = {};
+        const int points = request.points;
+        const int grade = points < 21 ? 0 : points < 61 ? 1 : points < 86 ? 2 : 3;
+        bool ok = relationshipObject() == request.object && submitGrade(grade, request.object);
+        if (ok) {
+            const float actual = vh::invoke<float>(relationGet);
+            ok = std::isfinite(actual) && std::fabs(actual - points) < 0.5f;
+        }
+        completeAction(Relationship, ok ? Relationship + 1 : -7);
+    }
+    auto& record = criminalRequest;
+    if (!record.active || now < record.due) return;
+    int actual = 0;
+    const int mapped = criminalLevelOf(record.character, &actual);
+    if (mapped == record.target) {
+        record.active = false;
+        completeAction(CriminalRecord, CriminalRecord + 1);
+    } else if (mapped < 0 || record.fallback || now - record.started > 20000) {
+        record.active = false;
+        char line[128];
+        std::snprintf(line, sizeof(line), "Criminal record change unconfirmed: character=%d requested=%d game=%d",
+            record.character, record.target, actual);
+        logLine(line);
+        completeAction(CriminalRecord, -7);
+    } else if (record.steps >= 6) {
+        constexpr float scores[] = {-85.0f, -56.0f, -26.0f, 0.0f};
+        vh::invoke<void>(criminalScore, storyCharacters[record.character], scores[record.target]);
+        record.fallback = true;
+        record.due = now + 1500;
+    } else {
+        // The game's own record events, one step at a time, as gta6master sends them.
+        if (vh::invoke<int>(criminalState, storyCharacters[record.character]) == 3)
+            vh::invoke<void>(criminalReset, storyCharacters[record.character], 0);
+        const uint32_t action = mapped < record.target ? 0xA03E7082u : (actual == 4 ? 0x6D9937B9u : 0x5BF31C91u);
+        vh::invoke<void>(criminalTransition, storyCharacters[record.character], action, Vector3{});
+        ++record.steps;
+        record.due = now + 1500;
+    }
 }
 void tick(Ped p) {
     vehicle_target::drain(GetTickCount64());
@@ -464,6 +737,9 @@ void tick(Ped p) {
         }
         activeOptions[Run]=0;
         releaseRunOverride();
+        // The trainer is unloading: never leave the view on a script camera.
+        activeOptions[Freecam]=0;
+        releaseFreecam();
     }
     if(runOwner.valid() && runOwner!=p)releaseRunOverride();
     if(pending.id!=Count){
@@ -511,6 +787,13 @@ void tick(Ped p) {
         lastJump=jumping;
     }
     lastPed=p;
+    tickProgress(p);
+    if (activeOptions[NoRagdoll] && GetTickCount64()-lastRagdoll>=750) {
+        // gta6master re-applies SET_PED_CAN_RAGDOLL every 750 ms: the game turns it back on.
+        lastRagdoll=GetTickCount64();
+        PED::SET_PED_CAN_RAGDOLL(p,FALSE);
+    }
+    tickFreecam(p);
     if(int rate=activeOptions[Run]){
         vehicle_access::set_run_multiplier(p,rates[rate]);
         PED::SET_PED_MOVE_RATE_OVERRIDE(p,rates[rate]);
@@ -641,31 +924,20 @@ void tick(Ped p) {
             ? std::clamp(static_cast<float>(tick_now - noclipLastTick) * 0.001f, 0.001f, 0.2f)
             : std::clamp(MISC::GET_FRAME_TIME(), 0.001f, 0.2f);
         noclipLastTick = tick_now;
-        const Vector3 pos = ENTITY::GET_ENTITY_COORDS(mover, FALSE);
-        const Vector3 cam = CAM::GET_GAMEPLAY_CAM_COORD();
-        const float dx = pos.x - cam.x, dy = pos.y - cam.y, dz = pos.z - cam.z;
-        const float len = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (len > 0.01f && len < 10000.f) {
-            const float speed = ((GetAsyncKeyState(VK_SHIFT) & 0x8000) ? 75.0f : 20.0f) * dt;
-            const float fwd_input = ((GetAsyncKeyState('W') & 0x8000) ? 1.0f : 0.0f) -
-                ((GetAsyncKeyState('S') & 0x8000) ? 1.0f : 0.0f);
-            const float strafe_input = ((GetAsyncKeyState('D') & 0x8000) ? 1.0f : 0.0f) -
-                ((GetAsyncKeyState('A') & 0x8000) ? 1.0f : 0.0f);
-            const float up_input = ((GetAsyncKeyState(VK_SPACE) & 0x8000) ? 1.0f : 0.0f) -
-                ((GetAsyncKeyState(VK_CONTROL) & 0x8000) ? 1.0f : 0.0f);
-            if (fwd_input != 0.0f || strafe_input != 0.0f || up_input != 0.0f) {
-                const float fx = dx / len, fy = dy / len, fz = dz / len;
-                const float hlen = std::hypot(fx, fy);
-                const float rx = hlen > 0.001f ? fy / hlen : 0.0f;
-                const float ry = hlen > 0.001f ? -fx / hlen : 0.0f;
-                const Vector3 to{
-                    pos.x + (fx * fwd_input + rx * strafe_input) * speed,
-                    pos.y + (fy * fwd_input + ry * strafe_input) * speed,
-                    pos.z + fz * fwd_input * speed + up_input * speed,
-                    0.f
-                };
+        // The free camera takes the movement keys while it is on.
+        const float fwd_input = freecam.cam ? 0.0f : (keyHeld('W') ? 1.0f : 0.0f) - (keyHeld('S') ? 1.0f : 0.0f);
+        const float strafe_input = freecam.cam ? 0.0f : (keyHeld('D') ? 1.0f : 0.0f) - (keyHeld('A') ? 1.0f : 0.0f);
+        const float up_input = freecam.cam ? 0.0f : (keyHeld(VK_SPACE) ? 1.0f : 0.0f) - (keyHeld(VK_CONTROL) ? 1.0f : 0.0f);
+        float pitch = 0.f, yaw = 0.f;
+        if ((fwd_input != 0.0f || strafe_input != 0.0f || up_input != 0.0f) && cameraRotation(pitch, yaw)) {
+            // Along the camera's own angles: the camera-to-player line leaned sideways with the
+            // over-the-shoulder offset, which made straight flight drift.
+            const float distance = static_cast<float>(noclipSpeed.load()) * (keyHeld(VK_SHIFT) ? 3.0f : 1.0f) * dt;
+            const Vector3 pos = ENTITY::GET_ENTITY_COORDS(mover, FALSE);
+            const Vector3 d = cameraStep(pitch, yaw, fwd_input, strafe_input, up_input, distance);
+            const Vector3 to{pos.x + d.x, pos.y + d.y, pos.z + d.z, 0.f};
+            if (finitePosition(pos) && finitePosition(to))
                 ENTITY::SET_ENTITY_COORDS_NO_OFFSET(mover, to, FALSE, FALSE, FALSE, -1.f);
-            }
         }
     } else if (noclipEntity.valid()) {
         releaseNoclip();
@@ -678,6 +950,11 @@ extern "C" __declspec(dllexport) int extraControl(int operation,int id,int optio
     if(operation==tagged_results)return option==1 ? 1 : nextResult(true);
     if(operation==3)return vehicle_target::view(id);
     if(operation==4){ spamProtection.store(id!=0,std::memory_order_relaxed); return 1; }
+    if(operation==set_speed){
+        if(option<1 || option>200 || (id!=0 && id!=1))return 0;
+        (id==0 ? noclipSpeed : freecamSpeed).store(option,std::memory_order_relaxed);
+        return 1;
+    }
     if(id<0 || id>=Count)return 0;
     if(operation==1)return activeOptions[id];
     if(operation!=0 && operation!=submit_action)return 0;

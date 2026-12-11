@@ -44,10 +44,19 @@ struct Preferences {
     bool close_on_outside_click=true;
     bool spam_protection=true;
     bool discord_presence=true;
+    int noclip_speed=20;   // metres per second, Shift triples it
+    int freecam_speed=10;
     VersionDisplay version_display=VersionDisplay::StartupOnly;
     std::map<std::string,unsigned,std::less<>> keys;
 
     Preferences() { for (auto control : controls) keys.emplace(control.id,control.key); }
+    // Every option, with the keys back at their defaults.
+    Preferences options_only() const {
+        Preferences result=*this;
+        result.keys.clear();
+        for (auto control : controls) result.keys.emplace(control.id,control.key);
+        return result;
+    }
     unsigned key(std::string_view id) const {
         const auto it=keys.find(id);
         return it==keys.end() ? 0 : it->second;
@@ -68,6 +77,12 @@ inline std::filesystem::path file() {
     return std::filesystem::path(appdata)/L"GTA6ViceTrainer"/L"settings.ini";
 }
 
+inline constexpr int min_speed=1, max_speed=100;
+inline bool parse_int(const std::string& text,int& value) {
+    const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),value);
+    return error==std::errc{} && end==text.data()+text.size();
+}
+
 inline Preferences load(const std::filesystem::path& path) {
     Preferences prefs;
     std::ifstream input(path);
@@ -81,6 +96,11 @@ inline Preferences load(const std::filesystem::path& path) {
         if(id=="close_on_outside") { prefs.close_on_outside_click=text!="0" && text!="false"; continue; }
         if(id=="spam_protection") { prefs.spam_protection=text!="0" && text!="false"; continue; }
         if(id=="discord_presence") { prefs.discord_presence=text!="0" && text!="false"; continue; }
+        if(id=="noclip_speed" || id=="freecam_speed") {
+            int value=0;
+            if(parse_int(text,value)) (id=="noclip_speed" ? prefs.noclip_speed : prefs.freecam_speed)=std::clamp(value,min_speed,max_speed);
+            continue;
+        }
         if(id=="version_display") {
             if(text=="hint_only") prefs.version_display=VersionDisplay::HideVersionAfterLoad;
             else if(text=="always") prefs.version_display=VersionDisplay::Always;
@@ -109,16 +129,7 @@ inline Preferences load(const std::filesystem::path& path) {
     std::array<bool,2048> used{};
     for(const auto& [id,key] : prefs.keys) {
         if(!key) continue;
-        if(key>=used.size() || used[key]) {
-            Preferences defaults;
-            defaults.english=prefs.english;
-            defaults.transparency=prefs.transparency;
-            defaults.close_on_outside_click=prefs.close_on_outside_click;
-            defaults.spam_protection=prefs.spam_protection;
-            defaults.discord_presence=prefs.discord_presence;
-            defaults.version_display=prefs.version_display;
-            return defaults;
-        }
+        if(key>=used.size() || used[key]) return prefs.options_only();
         used[key]=true;
     }
     return prefs;
@@ -137,6 +148,8 @@ inline bool save(const std::filesystem::path& path,const Preferences& prefs) {
     output << "close_on_outside=" << (prefs.close_on_outside_click ? "1" : "0") << '\n';
     output << "spam_protection=" << (prefs.spam_protection ? "1" : "0") << '\n';
     output << "discord_presence=" << (prefs.discord_presence ? "1" : "0") << '\n';
+    output << "noclip_speed=" << prefs.noclip_speed << '\n';
+    output << "freecam_speed=" << prefs.freecam_speed << '\n';
     output << "version_display=" << (prefs.version_display == VersionDisplay::HideVersionAfterLoad ? "hint_only"
         : (prefs.version_display == VersionDisplay::Always ? "always"
         : (prefs.version_display == VersionDisplay::Off ? "off" : "startup"))) << '\n';

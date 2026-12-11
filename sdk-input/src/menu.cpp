@@ -127,6 +127,11 @@ std::string base_key_name(unsigned key) {
     case VK_XBUTTON1: return "Mouse 4";
     case VK_XBUTTON2: return "Mouse 5";
     case VK_CONTROL: return "Ctrl"; case VK_MENU: return "Alt";
+    // Pad buttons (Xbox names; on a PlayStation pad A is cross, B circle, X square, Y triangle).
+    case 0xC3: return "Pad A"; case 0xC4: return "Pad B"; case 0xC5: return "Pad X"; case 0xC6: return "Pad Y";
+    case 0xC7: return "Pad RB"; case 0xC8: return "Pad LB"; case 0xC9: return "Pad LT"; case 0xCA: return "Pad RT";
+    case 0xCB: return "Pad ↑"; case 0xCC: return "Pad ↓"; case 0xCD: return "Pad ←"; case 0xCE: return "Pad →";
+    case 0xCF: return "Pad Menu"; case 0xD0: return "Pad View"; case 0xD1: return "Pad L3"; case 0xD2: return "Pad R3";
     }
     wchar_t wide[64];
     auto code=MapVirtualKeyW(key,MAPVK_VK_TO_VSC_EX);
@@ -306,16 +311,23 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     const size_t info_count = height >= 400.f ? (std::min)(size_t{3}, info_lines.size()) : 0;
     const float header = spacious ? 66.f : 39.f;
     const float footerHeight = (portrait ? 36.f : 21.f) + (details ? 58.f : 0.f) + 19.f*info_count;
-    const auto& strip=items[rows.front().item].callbacks;
-    const bool tabs=strip.tab_count && strip.tab_names && strip.active_tab;
-    const size_t begin=tabs ? 1 : 0;
-    const float tabsHeight=tabs ? (spacious ? 39.f : 27.f) : 0.f;
+    const auto is_strip=[&](size_t i) {
+        if(i>=rows.size()) return false;
+        const auto& c=items[rows[i].item].callbacks;
+        return c.tab_count && c.tab_names && c.active_tab;
+    };
+    const bool tabs=is_strip(0);
+    // A second strip right under the first one (the settings' own sections).
+    const bool subtabs=tabs && rows.size()>1 && is_strip(1);
+    const size_t begin=tabs ? (subtabs ? 2 : 1) : 0;
+    const float stripHeight=spacious ? 39.f : 27.f;
+    const float tabsHeight=tabs ? stripHeight*(subtabs ? 2 : 1) : 0.f;
     const float fixed = header + tabsHeight + footerHeight;
     const auto& current = rows[selected];
     const float selected_width = text_width(frame,value_size,current.value);
     std::vector<std::string> lines;
     const float selectedRoom=room-(items[current.item].callbacks.on_adjust ? 54.f : 0.f);
-    if ((!tabs || selected!=0) && selected_width > 0 && selected_width + 14 + text_width(frame,name_size,translate(items[current.item].label.c_str())) > selectedRoom) {
+    if (selected>=begin && selected_width > 0 && selected_width + 14 + text_width(frame,name_size,translate(items[current.item].label.c_str())) > selectedRoom) {
         std::string rest = current.value;
         while (!rest.empty()) {
             size_t end=0, space=0;
@@ -399,22 +411,24 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     draw_text(frame,titleX,horizon-titleSize/2,titleSize,shell,fit(title,titleSize,right-titleX-iw-45).c_str());
     draw_text(frame,right-iw-32,horizon-8,15,lagoon,index);
     float y=top+header;
-    if(tabs) {
-        const float cell=(width-10)/strip.tab_count;
+    for(size_t s=0;s<begin;++s) {
+        const auto& strip=items[rows[s].item].callbacks;
+        const float inset=s ? 24.f : 5.f; // the second strip sits indented under the first
+        const float cell=(width-2*inset)/strip.tab_count;
         for(uint32_t t=0;t<strip.tab_count;++t) {
-            const float tx=left+5+t*cell;
-            Hit hit{tx,y,cell,tabsHeight,rows.front().item,Hit::Tab,static_cast<int>(t)};
+            const float tx=left+inset+t*cell;
+            Hit hit{tx,y,cell,stripHeight,rows[s].item,Hit::Tab,static_cast<int>(t)};
             targets.push_back(hit);
             const bool active=*strip.active_tab==static_cast<int>(t);
-            frame->draw_rect(tx,y,cell-2,tabsHeight-4,active ? with_opacity(0x28535EFF,opacity) : (hit.contains(pointer_x,pointer_y) ? headerBg : with_opacity(0x172E39FF,opacity)));
-            if(active)frame->draw_rect(tx,y+tabsHeight-6,cell-2,2,selected==0 ? coral : lagoon);
-            float size=spacious ? 16.f : 13.f;
+            frame->draw_rect(tx,y,cell-2,stripHeight-4,active ? with_opacity(s ? 0x1F4450FF : 0x28535EFF,opacity) : (hit.contains(pointer_x,pointer_y) ? headerBg : with_opacity(0x172E39FF,opacity)));
+            if(active)frame->draw_rect(tx,y+stripHeight-6,cell-2,2,selected==s ? coral : lagoon);
+            float size=spacious ? (s ? 15.f : 16.f) : 13.f;
             const char* name=translate(strip.tab_names[t]);
             const float measured=text_width(frame,size,name);
             if(measured>cell-6)size*= (cell-6)/measured;
-            draw_text(frame,tx+(cell-text_width(frame,size,name))/2,y+(tabsHeight-4-size)/2,size,active ? shell : lagoon,name);
+            draw_text(frame,tx+(cell-text_width(frame,size,name))/2,y+(stripHeight-4-size)/2,size,active ? shell : lagoon,name);
         }
-        y+=tabsHeight;
+        y+=stripHeight;
     }
     for(size_t i=first;i<first+count;++i) {
         const bool mark=i==selected;
@@ -544,15 +558,28 @@ struct SettingRow {
     const int* current_page;
     int settings_page;
     std::string id;
+    int section; // -1: the section strip itself, else the settings_sections index
 };
+// The Settings page is split in two sections, chosen on a strip under the categories.
+constexpr const char* settings_sections[]={"Genel ayarlar","Kısayollar"};
+enum SettingsSection { GeneralSettings, ShortcutSettings };
+int settings_section=GeneralSettings;
 std::list<SettingRow> setting_rows;
 bool settings_visible() {
     return std::ranges::any_of(setting_rows,[](const SettingRow& row){return *row.current_page==row.settings_page;});
 }
 int VICTORY_MOD_CALL setting_visible(void* user) {
     const auto& row=*static_cast<SettingRow*>(user);
-    return *row.current_page==row.settings_page;
+    return *row.current_page==row.settings_page && (row.section<0 || row.section==settings_section);
 }
+void VICTORY_MOD_CALL section_adjust(void*,int direction,int,int) {
+    constexpr int count=static_cast<int>(std::size(settings_sections));
+    settings_section=((settings_section+direction)%count+count)%count;
+    capture_binding.clear();
+}
+void VICTORY_MOD_CALL section_next(void* user) { section_adjust(user,1,0,0); }
+bool speed_setting(std::string_view id) { return id=="noclip_speed" || id=="freecam_speed"; }
+int& speed_of(Preferences& prefs,std::string_view id) { return id=="noclip_speed" ? prefs.noclip_speed : prefs.freecam_speed; }
 void save_preferences(Preferences next) {
     if(save(file(),next)) {
         preferences=std::move(next);
@@ -587,21 +614,19 @@ void VICTORY_MOD_CALL setting_activate(void* user) {
         auto next=preferences;
         next.discord_presence=!next.discord_presence;
         save_preferences(std::move(next));
+    } else if(speed_setting(row.id)) {
+        auto next=preferences;
+        auto& speed=speed_of(next,row.id);
+        speed=speed>=max_speed ? 5 : (std::min)(max_speed,speed+5);
+        save_preferences(std::move(next));
     } else if(row.id=="update") {
         if(request_update) request_update();
     } else if(row.id=="reset") {
-        Preferences next;
-        next.english=preferences.english;
-        next.transparency=preferences.transparency;
-        next.close_on_outside_click=preferences.close_on_outside_click;
-        next.spam_protection=preferences.spam_protection;
-        next.discord_presence=preferences.discord_presence;
-        next.version_display=preferences.version_display;
-        save_preferences(std::move(next));
+        save_preferences(preferences.options_only());
     } else {
         capture_binding=row.id;
         capture_armed=false;
-        status="Bir tuşa bas. Esc iptal eder, Backspace işlem kısayolunu kaldırır.";
+        status="Bir tuşa veya kol düğmesine bas. Esc iptal eder, Backspace işlem kısayolunu kaldırır.";
         status_tone=VICTORY_MENU_INFO;
         status_age=0;
     }
@@ -612,6 +637,15 @@ void VICTORY_MOD_CALL setting_adjust(void* user,int direction,int,int repeat) {
         auto next=preferences;
         next.transparency=std::clamp(next.transparency+direction*10,0,100);
         if(next.transparency!=preferences.transparency) save_preferences(std::move(next));
+        return;
+    }
+    if(speed_setting(row.id)) {
+        auto next=preferences;
+        auto& speed=speed_of(next,row.id);
+        // Steps of 5 from 5 up; 1 is the slowest.
+        speed=direction>0 ? (speed<5 ? 5 : speed+5) : (speed<=5 ? 1 : speed-5);
+        speed=std::clamp(speed,min_speed,max_speed);
+        if(speed!=speed_of(preferences,row.id)) save_preferences(std::move(next));
         return;
     }
     if(row.id=="version_display") {
@@ -642,6 +676,8 @@ void VICTORY_MOD_CALL setting_value(void* user,char* out,size_t n) {
         std::snprintf(out,n,"%s",translate(preferences.spam_protection ? "Açık" : "Kapalı"));
     } else if(row.id=="discord_presence") {
         std::snprintf(out,n,"%s",translate(preferences.discord_presence ? "Açık" : "Kapalı"));
+    } else if(speed_setting(row.id)) {
+        std::snprintf(out,n,"< %d m/s >",speed_of(preferences,row.id));
     } else {
         const auto name=row.id==capture_binding ? std::string(translate("Tuş bekleniyor")) : key_name(preferences.key(row.id));
         std::snprintf(out,n,"%s",name.c_str());
@@ -654,8 +690,9 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
     for(const auto& item : items)
         if(item.owner==current_owner && item.callbacks.on_activate && !item.binding_id.empty())
             actions.emplace_back(item.binding_id,item.label);
+    int section=GeneralSettings;
     const auto add=[&](const char* label,std::string id,const char* description) {
-        setting_rows.push_back({current_owner,current_page,settings_page,std::move(id)});
+        setting_rows.push_back({current_owner,current_page,settings_page,std::move(id),section});
         auto& row=setting_rows.back();
         victory_menu_item item{};
         item.struct_size=sizeof(item);
@@ -663,17 +700,33 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
         item.visible=setting_visible; item.on_activate=setting_activate;
         if(row.id!="reset" && row.id!="update") item.value=setting_value;
         if(row.id=="language" || row.id=="opacity" || row.id=="close_on_outside" || row.id=="version_display" || row.id=="spam_protection" ||
-            row.id=="discord_presence") item.on_adjust=setting_adjust;
+            row.id=="discord_presence" || speed_setting(row.id)) item.on_adjust=setting_adjust;
         api_add_item(&item);
     };
+    {
+        setting_rows.push_back({current_owner,current_page,settings_page,"settings.section",-1});
+        victory_menu_item strip{};
+        strip.struct_size=sizeof(strip);
+        strip.label="Ayar bölümü";
+        strip.description="Sağ/sol ile genel ayarlar ve kısayollar arasında geçiş yapar.";
+        strip.user=&setting_rows.back();
+        strip.visible=setting_visible; strip.on_activate=section_next; strip.on_adjust=section_adjust;
+        strip.tab_names=settings_sections;
+        strip.tab_count=static_cast<uint32_t>(std::size(settings_sections));
+        strip.active_tab=&settings_section;
+        api_add_item(&strip);
+    }
     add("Dil","language","Menü dilini Türkçe ve İngilizce arasında değiştirir.");
     add("Menü saydamlığı","opacity","Menü arka planının saydamlığını ayarlar.");
     add("Dışarı tıklayınca kapat","close_on_outside","Menü dışına tıklandığında trainer penceresini kapatır.");
     add("Sol alt bilgi yazısı","version_display","Menü kapalıyken sol alttaki mod menüsü ve sürüm yazısının görünümünü seçer.");
     add("Spam koruması","spam_protection","Kapalıyken ışınlanma beklemesini ve aynı özelliğin art arda spamlama engelini kaldırır.");
     add("Discord durumu","discord_presence","Discord profilinde Grand Theft Auto VI ve Modded yazısını gösterir.");
-    add("Tuşları sıfırla","reset","Menü tuşlarını varsayılana döndürür ve işlem kısayollarını kaldırır.");
+    add("No clip hızı","noclip_speed","No clip uçuş hızı. Shift basılıyken üç katına çıkar.");
+    add("Free cam hızı","freecam_speed","Free cam hareket hızı. Shift basılıyken üç katına çıkar.");
     if(request_update) add("Güncellemeyi indir","update","Yeni sürüm varsa indirir. Kurulum oyun kapandıktan sonra yapılır.");
+    section=ShortcutSettings;
+    add("Tuşları sıfırla","reset","Menü tuşlarını varsayılana döndürür ve işlem kısayollarını kaldırır.");
     for(auto control : controls) add(control.label,control.id,"Seç ve yeni tuşa bas (Ctrl/Shift/Alt kombinasyonu desteklenir).");
     for(const auto& [id,label] : actions) add(label.c_str(),id,"Seç ve yeni tuşa bas. Kısayol, işlemin seçili değerini uygular (Ctrl/Shift/Alt desteklenir).");
 }
@@ -711,6 +764,12 @@ int VICTORY_MOD_CALL api_spam_protection_enabled() {
     return preferences.spam_protection ? 1 : 0;
 }
 
+int VICTORY_MOD_CALL api_setting_number(const char* id) {
+    if(!id) return 0;
+    if(!preferences_loaded) { preferences=load(file()); preferences_loaded=true; publish_preferences(); }
+    return speed_setting(id) ? speed_of(preferences,id) : 0;
+}
+
 const victory_menu_api menu_api = {
     sizeof(victory_menu_api),
     api_add_item,
@@ -721,6 +780,7 @@ const victory_menu_api menu_api = {
     translate,
     api_add_settings,
     api_spam_protection_enabled,
+    api_setting_number,
 };
 
 } // namespace
@@ -908,8 +968,13 @@ void frame(const victory_mod_frame* frame) {
                 rows.push_back({i, {}});
             }
         }
-        const auto tabs=std::find_if(rows.begin(),rows.end(),[](const Row& r) { return items[r.item].callbacks.tab_count!=0; });
+        const auto strip=[](const Row& r) { return items[r.item].callbacks.tab_count!=0; };
+        const auto tabs=std::find_if(rows.begin(),rows.end(),strip);
         if(tabs!=rows.end()) std::rotate(rows.begin(),tabs,tabs+1);
+        if(rows.size()>1) {
+            const auto second=std::find_if(rows.begin()+1,rows.end(),strip);
+            if(second!=rows.end()) std::rotate(rows.begin()+1,second,second+1);
+        }
     };
     collect_rows();
     if (wheel_steps && panel_bounds.w>0 && panel_bounds.contains(pointer_x,pointer_y))
