@@ -761,8 +761,35 @@ void tickProgress(Ped) {
         record.due = now + 1500;
     }
 }
+// Teleport in a vehicle: the trainer's own teleport moves only a player on foot, so for a seated player
+// it sends the point here and the vehicle is moved instead, with everyone and everything in it.
+std::mutex vehicleMoveMutex;
+bool vehicleMoveQueued = false;
+Vector3 vehicleMoveTarget{};
+std::atomic<int> vehicleMoveResult{0}; // 0 nothing to report, 1 moved, -2 not in a vehicle, -6 native failure
+constexpr uint64_t vehicleOnGroundNative = 0xFE1F80AD8D9CCCDAull; // SET_VEHICLE_ON_GROUND_PROPERLY
+
+void tickVehicleMove(Ped p) {
+    Vector3 target{};
+    {
+        std::lock_guard<std::mutex> lock(vehicleMoveMutex);
+        if (!vehicleMoveQueued) return;
+        vehicleMoveQueued = false;
+        target = vehicleMoveTarget;
+    }
+    const Entity v = p.valid() ? PED::GET_VEHICLE_PED_IS_USING(p, FALSE) : Entity{};
+    if (!v.valid() || !ENTITY::DOES_ENTITY_EXIST(v)) { vehicleMoveResult = -2; return; }
+    if (!nativeExists(0x53E25C7ADC65CCAEull)) { vehicleMoveResult = -6; return; }
+    const auto before = nativeFailureCount();
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(v, target, FALSE, FALSE, FALSE, -1.f);
+    ENTITY::SET_ENTITY_VELOCITY(v, {0, 0, 0, 0});
+    if (nativeExists(vehicleOnGroundNative)) vh::invoke<BOOL>(vehicleOnGroundNative, v, BOOL{TRUE}, 0, BOOL{FALSE});
+    vehicleMoveResult = nativeFailureCount() == before ? 1 : -6;
+}
+
 void tick(Ped p) {
     vehicle_target::drain(GetTickCount64());
+    tickVehicleMove(p);
     if(releaseRun.exchange(false)){
         {
             std::lock_guard<std::mutex> lock(commandMutex);
@@ -978,6 +1005,19 @@ void tick(Ped p) {
         releaseNoclip();
     }
 }
+}
+// Queues a vehicle teleport; 1 when queued. vehicleTeleportResult reports it once, then reads 0.
+extern "C" __declspec(dllexport) int vehicleTeleport(float x,float y,float z) {
+    using namespace extension;
+    if (!ready.load() || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return 0;
+    std::lock_guard<std::mutex> lock(vehicleMoveMutex);
+    vehicleMoveTarget = {x, y, z};
+    vehicleMoveQueued = true;
+    vehicleMoveResult = 0;
+    return 1;
+}
+extern "C" __declspec(dllexport) int vehicleTeleportResult() {
+    return extension::vehicleMoveResult.exchange(0);
 }
 extern "C" __declspec(dllexport) int extraControl(int operation,int id,int option) {
     using namespace extension;

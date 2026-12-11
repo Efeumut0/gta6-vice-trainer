@@ -200,9 +200,29 @@ float horizontal_distance(const victory_vec3& a, const victory_vec3& b) {
     return std::hypot(a.x - b.x, a.y - b.y);
 }
 
+// A seated player is moved with the vehicle by PlayerVitals: vehicle, passengers and cargo travel together.
+template <typename Fn>
+Fn vitals_export(const char* name) {
+    HMODULE m = GetModuleHandleW(L"PlayerVitals.dll");
+    return m ? reinterpret_cast<Fn>(GetProcAddress(m, name)) : nullptr;
+}
+bool queue_vehicle_teleport(const victory_vec3& target) {
+    static auto fn = vitals_export<int (*)(float, float, float)>("vehicleTeleport");
+    return fn && fn(target.x, target.y, target.z) == 1;
+}
+int vehicle_teleport_result() {
+    static auto fn = vitals_export<int (*)()>("vehicleTeleportResult");
+    return fn ? fn() : 0;
+}
+
 void update_waypoint_teleport(float delta) {
     waypoint_retry_remaining = (std::max)(0.0f, waypoint_retry_remaining - delta);
     if (waypoint_confirm_remaining <= 0.0f) return;
+    if (const int moved = vehicle_teleport_result(); moved < 0) {
+        waypoint_confirm_remaining = 0.0f;
+        set_status(VICTORY_MENU_BAD, moved == -2 ? "Araç bulunamadı. Işınlanma yapılmadı" : "Araç taşınamadı");
+        return;
+    }
 
     waypoint_confirm_remaining -= delta;
     victory_vec3 actual{};
@@ -277,6 +297,16 @@ void VICTORY_MOD_CALL teleport_activate(void*) {
         set_status(VICTORY_MENU_BAD, "Karakter hazır değil. Önce hikâye moduna gir");
         break;
     case VICTORY_GAME_NOT_ON_FOOT:
+        if (queue_vehicle_teleport(target)) {
+            previous_spot = from;
+            previous_spot_valid = true;
+            waypoint_target = target;
+            waypoint_origin = from;
+            waypoint_confirm_remaining = waypoint_confirm_timeout;
+            waypoint_retry_remaining = waypoint_retry_delay;
+            set_status(VICTORY_MENU_INFO, "Araçla ışınlanma gönderildi. Varış kontrol ediliyor");
+            break;
+        }
         set_status(VICTORY_MENU_BAD, "Işınlanmak için araçtan in veya animasyonun bitmesini bekle");
         break;
     case VICTORY_GAME_OUT_OF_WORLD:
@@ -1432,6 +1462,13 @@ void move_to(victory_vec3 target) {
         return;
     }
     const auto result=game->teleport_player(&target);
+    if (result==VICTORY_GAME_NOT_ON_FOOT && queue_vehicle_teleport(target)) {
+        previous_spot = here; previous_spot_valid = true;
+        waypoint_target = target; waypoint_origin = here;
+        waypoint_confirm_remaining = waypoint_confirm_timeout;
+        set_status(VICTORY_MENU_INFO,"Araçla ışınlanma gönderildi. Varış kontrol ediliyor");
+        return;
+    }
     if (result!=VICTORY_GAME_OK && result!=VICTORY_GAME_PARTIAL) {
         set_status(VICTORY_MENU_BAD,"Işınlanamadın. Yaya durumdayken tekrar dene");
         return;
@@ -1470,7 +1507,7 @@ constexpr row rows[] = {
     {"Odağı yenile", "Etkin odak yeteneğini şarj etmeyi dener.", refill_focus, nullptr, nullptr, nullptr, nullptr},
     {"Sınırsız odak", "Odak göstergesinin azalmasını engeller.", toggle_focus_lock, nullptr, focus_lock_value, nullptr, nullptr},
     {"Sınırsız dayanıklılık", "Kapatana kadar dayanıklılığı dolu tutar.", toggle_stamina, nullptr, stamina_value, nullptr, nullptr},
-    {"İşaretli noktaya ışınlan", "Haritada işaretlediğin noktaya gider.", teleport_activate, nullptr,
+    {"İşaretli noktaya ışınlan", "Haritada işaretlediğin noktaya gider. Araçtaysan araç, içindekiler ve eşyalarla birlikte gider.", teleport_activate, nullptr,
         teleport_value, nullptr, nullptr},
     {"Ölümsüzlük", "Hasar almazsın. Bindiğin araç hasar alabilir.", god_activate, nullptr, god_value,
         nullptr, nullptr},
