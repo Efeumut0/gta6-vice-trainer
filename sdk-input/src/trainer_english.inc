@@ -425,7 +425,7 @@
 {"Motosiklet","Motorcycles"}, {"Bisiklet","Cycles"}, {"Tekne","Boats"}, {"Helikopter","Helicopters"},
 {"Uçak","Planes"}, {"Acil Durum","Emergency"}, {"Askeri","Military"}, {"Kamyon","Trucks"},
 {"Servis","Service"}, {"Endüstriyel","Industrial"}, {"Hizmet","Utility"}, {"Römork","Trailers"},
-{"Tren","Trains"}, {"Diğer","Other"},
+{"Tren","Trains"}, {"Diğer","Other"}, {"Özel araçlar","Special vehicles"},
 {"%s envantere eklenemedi","Could not add %s to your inventory."},
 {"%s: verme isteği işlendi, miktar artışı doğrulanamadı","%s: request processed, but quantity increase could not be confirmed."},
 {"Maks. hız %d km/sa     Gövde %%%d","Max speed %d km/h     Body %d%%"},

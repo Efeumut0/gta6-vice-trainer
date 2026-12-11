@@ -43,8 +43,16 @@ constexpr const char* kCategoryNames[] = {
     "Römork",
     "Tren",
     "Diğer",
+    // A filter rather than a class: every catalog entry with an appearance preset (unique and story vehicles).
+    "Özel araçlar",
 };
 constexpr int kCategoryCount = static_cast<int>(sizeof(kCategoryNames) / sizeof(kCategoryNames[0]));
+constexpr int kSpecialCategory = kCategoryCount - 1;
+// "Özel araçlar" lists the one-of-a-kind road vehicles that never spawn in traffic: presets the game data
+// names _UNIQUE_ (placed once on the map) plus the story's Devil's Rope, in classes up to Motosiklet.
+// Rusted-out uniques are left out, as are ambient, race and mission presets; all stay in their class lists.
+constexpr uint8_t kLastSpecialClass = 11;
+constexpr uint32_t kDevilsRopePreset = 0x9BA7D70Cu;
 
 // Scarlett 1.0.2.1 RVAs and native hashes.
 constexpr uintptr_t kSubmitRva = 0x04ABE250;
@@ -286,6 +294,13 @@ bool available() {
            vehicle_access::resolver_available();
 }
 
+bool is_special(const Preset& item) {
+    if (!item.appearance_preset || item.category > kLastSpecialClass) return false;
+    if (item.appearance_preset == kDevilsRopePreset) return true;
+    const std::string_view name(item.internal_name);
+    return name.find("_unique_") != std::string_view::npos && name.find("rust") == std::string_view::npos;
+}
+
 int count_for_category(int category) {
     constexpr int static_count = static_cast<int>(sizeof(kStaticCatalog) / sizeof(kStaticCatalog[0]));
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -295,6 +310,11 @@ int count_for_category(int category) {
         return 1 + static_count + runtime_count;
     }
     if (category >= kCategoryCount) return 0;
+    if (category == kSpecialCategory) {
+        int n = 0;
+        for (const auto& item : kStaticCatalog) n += is_special(item) ? 1 : 0;
+        return n;
+    }
     const uint8_t target_cat = static_cast<uint8_t>(category - 1);
     int n = 0;
     for (const auto& item : kStaticCatalog) {
@@ -346,6 +366,19 @@ bool info_for(int category, int index, uint64_t* out_model, char* out_display, i
         return false;
     }
     if (category < 1 || category >= kCategoryCount) return false;
+    if (category == kSpecialCategory) {
+        int cur = 0;
+        for (const auto& item : kStaticCatalog) {
+            if (!is_special(item)) continue;
+            if (cur++ != index) continue;
+            if (out_model) *out_model = item.model;
+            if (out_preset) *out_preset = item.appearance_preset;
+            copy_text_clipped(item.display_name, out_display, display_cap);
+            copy_text_clipped(item.internal_name, out_internal, internal_cap);
+            return true;
+        }
+        return false;
+    }
     const uint8_t target_cat = static_cast<uint8_t>(category - 1);
     int cur = 0;
     for (const auto& item : kStaticCatalog) {

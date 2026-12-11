@@ -143,20 +143,61 @@ int main() {
     require(model == kStaticCatalog[0].model);
     require((model >> 32) != 0);
 
-    // Every category sum equals static_count.
+    // The vehicle classes partition the catalog. The final category is a filter.
     int cat_sum = 0;
-    for (int c = 1; c < kCategoryCount; ++c) {
+    for (int c = 1; c < kCategoryCount - 1; ++c) {
         cat_sum += control(1, c, 0);
     }
     require(cat_sum == static_count);
+
+    const int special_category = kCategoryCount - 1;
+    require(info_for(-1, special_category, nullptr, display, sizeof(display), nullptr, 0));
+    require(std::string(display) == "Özel araçlar");
+    struct ExpectedPreset { const char* name; uint64_t model; uint32_t preset; };
+    constexpr ExpectedPreset expected_presets[] = {
+        {"Bravado Devil's Rope Gauntlet", 0x1E4C5B339626C217ull, 0x9BA7D70Cu},
+        {"Bravado DriveShaft Banshee", 0x4892BE1F9E76DE37ull, 0xFEF736EDu},
+        {"Declasse Beer Nuts Yosemite", 0x896C98E9E590C2EBull, 0x36E73A73u},
+        {"Benefactor Gilded Dubsta", 0x2E0B7176D1978A5Cull, 0x80255E69u},
+        {"Bravado Allegiance Dorado", 0x109C27150483CB0Full, 0x037446BAu},
+        {"Big Cat Furia", 0x53A3F4AE497E0C3Bull, 0x537EE853u},
+        {"Lustrous Toros", 0xA01897A6CC17886Aull, 0x1E5F29DDu},
+    };
+    const int special_count = count_for_category(special_category);
+    // The game's _UNIQUE_ road vehicles without the rusted-out ones, plus Devil's Rope. Alphabetical.
+    require(special_count == 88);
+    uint32_t preset = 0;
+    {
+        char previous[128] = "";
+        for (int index = 0; index < special_count; ++index) {
+            require(info_for(special_category, index, &model, display, sizeof(display),
+                internal, sizeof(internal), &preset));
+            require(std::string(display) != "Big Game Airboat" && std::string(display) != "Bravado DriveShaft Gauntlet" &&
+                std::string(display) != "Benefactor Red Queen Dubsta");
+            require(_stricmp(previous, display) <= 0);
+            snprintf(previous, sizeof(previous), "%s", display);
+        }
+    }
+    for (const auto& expected : expected_presets) {
+        int matches = 0;
+        for (int index = 0; index < special_count; ++index) {
+            require(info_for(special_category, index, &model, display, sizeof(display),
+                internal, sizeof(internal), &preset));
+            if (std::string(display) != expected.name) continue;
+            require(model == expected.model && preset == expected.preset);
+            ++matches;
+        }
+        require(matches == 1);
+    }
+    require(!info_for(special_category, special_count, &model, display, sizeof(display),
+        internal, sizeof(internal), &preset));
 
     constexpr uint64_t hellfire_model = 0x1E4C5B339626C217ull;
     constexpr uint32_t devils_rope_preset = 0x9BA7D70Cu;
     for (const int category : {0, 4}) {
         int matches = 0;
         for (int index = 0; index < count_for_category(category); ++index) {
-            uint32_t preset = 0;
-            require(info_for(category, index, &model, display, sizeof(display),
+                    require(info_for(category, index, &model, display, sizeof(display),
                 internal, sizeof(internal), &preset));
             if (model != hellfire_model) continue;
             ++matches;
