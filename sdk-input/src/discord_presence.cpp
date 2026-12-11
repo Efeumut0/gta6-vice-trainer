@@ -140,7 +140,7 @@ bool service(Pipe& pipe) {
 }
 
 // show=false clears the activity. False only when the pipe failed.
-bool set_activity(Pipe& pipe, bool show, unsigned nonce) {
+bool set_activity(Pipe& pipe, bool show, unsigned nonce, bool quiet = false) {
     char payload[768];
     if (show) {
         std::snprintf(payload, sizeof(payload),
@@ -166,7 +166,7 @@ bool set_activity(Pipe& pipe, bool show, unsigned nonce) {
         }
         if (!contains(reply, wanted_nonce)) continue;
         if (contains(reply, R"("evt":"ERROR")")) log(VICTORY_MOD_LOG_WARNING, "SET_ACTIVITY failed: " + reply.substr(0, 300));
-        else log(VICTORY_MOD_LOG_INFO, show ? "activity shown" : "activity cleared");
+        else if (!quiet) log(VICTORY_MOD_LOG_INFO, show ? "activity shown" : "activity cleared");
         return true;
     }
     return true; // no answer in time; the request was still delivered
@@ -176,6 +176,9 @@ void run() {
     Pipe pipe;
     bool shown = false;
     unsigned nonce = 0;
+    // Sent again now and then: with another app (Medal, for one) also setting an activity, Discord
+    // shows only one of them, and a fresh update may be what it picks.
+    auto last_sent = steady::time_point{};
     auto next_attempt = steady::time_point{};
     bool reported_missing = false;
     while (!stop_requested) {
@@ -199,8 +202,15 @@ void run() {
         }
         if (pipe.connected()) {
             if (wanted && !shown) {
-                if (set_activity(pipe, true, ++nonce)) shown = true;
-                else pipe.close();
+                if (set_activity(pipe, true, ++nonce)) {
+                    shown = true;
+                    last_sent = steady::now();
+                } else {
+                    pipe.close();
+                }
+            } else if (wanted && steady::now() - last_sent >= 60s) {
+                if (set_activity(pipe, true, ++nonce, true)) last_sent = steady::now();
+                else { pipe.close(); shown = false; }
             } else if (!wanted) {
                 if (shown) set_activity(pipe, false, ++nonce);
                 pipe.close();
