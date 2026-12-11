@@ -761,15 +761,24 @@ void tickProgress(Ped) {
         record.due = now + 1500;
     }
 }
-// Teleport in a vehicle: the trainer's own teleport moves only a player on foot, so for a seated player
-// it sends the point here and the vehicle is moved instead, with everyone and everything in it.
+// Teleports through the game's own SET_ENTITY_COORDS_NO_OFFSET (as free cam teleport does). The SDK's
+// position write could be put back by the game a moment later, on foot and in a car. A seated player
+// is moved with the vehicle, everyone and everything in it.
 std::mutex vehicleMoveMutex;
 bool vehicleMoveQueued = false;
 Vector3 vehicleMoveTarget{};
-std::atomic<int> vehicleMoveResult{0}; // 0 nothing to report, 1 moved, -2 not in a vehicle, -6 native failure
+std::atomic<int> vehicleMoveResult{0}; // 0 nothing to report, 1 moved, -2 no player, -6 native failure
 constexpr uint64_t vehicleOnGroundNative = 0xFE1F80AD8D9CCCDAull; // SET_VEHICLE_ON_GROUND_PROPERLY
 
+// Whether the player sits in a vehicle, refreshed every script tick: -1 before the first tick.
+// The SDK's on-foot check can pass in a car, which moves only the player and the game puts them back.
+std::atomic<int> playerSeated{-1};
+
 void tickVehicleMove(Ped p) {
+    if (nativeExists(0xE5D157829F6B52FEull)) {
+        const Entity seat = p.valid() ? PED::GET_VEHICLE_PED_IS_USING(p, FALSE) : Entity{};
+        playerSeated = seat.valid() && ENTITY::DOES_ENTITY_EXIST(seat) ? 1 : 0;
+    }
     Vector3 target{};
     {
         std::lock_guard<std::mutex> lock(vehicleMoveMutex);
@@ -777,13 +786,15 @@ void tickVehicleMove(Ped p) {
         vehicleMoveQueued = false;
         target = vehicleMoveTarget;
     }
-    const Entity v = p.valid() ? PED::GET_VEHICLE_PED_IS_USING(p, FALSE) : Entity{};
-    if (!v.valid() || !ENTITY::DOES_ENTITY_EXIST(v)) { vehicleMoveResult = -2; return; }
+    if (!p.valid() || !ENTITY::DOES_ENTITY_EXIST(p)) { vehicleMoveResult = -2; return; }
     if (!nativeExists(0x53E25C7ADC65CCAEull)) { vehicleMoveResult = -6; return; }
+    Entity v = PED::GET_VEHICLE_PED_IS_USING(p, FALSE);
+    const bool seated = v.valid() && ENTITY::DOES_ENTITY_EXIST(v);
+    const Entity mover = seated ? v : p;
     const auto before = nativeFailureCount();
-    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(v, target, FALSE, FALSE, FALSE, -1.f);
-    ENTITY::SET_ENTITY_VELOCITY(v, {0, 0, 0, 0});
-    if (nativeExists(vehicleOnGroundNative)) vh::invoke<BOOL>(vehicleOnGroundNative, v, BOOL{TRUE}, 0, BOOL{FALSE});
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(mover, target, FALSE, FALSE, FALSE, -1.f);
+    ENTITY::SET_ENTITY_VELOCITY(mover, {0, 0, 0, 0});
+    if (seated && nativeExists(vehicleOnGroundNative)) vh::invoke<BOOL>(vehicleOnGroundNative, v, BOOL{TRUE}, 0, BOOL{FALSE});
     vehicleMoveResult = nativeFailureCount() == before ? 1 : -6;
 }
 
@@ -1015,6 +1026,9 @@ extern "C" __declspec(dllexport) int vehicleTeleport(float x,float y,float z) {
     vehicleMoveQueued = true;
     vehicleMoveResult = 0;
     return 1;
+}
+extern "C" __declspec(dllexport) int playerVehicleState() {
+    return extension::playerSeated.load();
 }
 extern "C" __declspec(dllexport) int vehicleTeleportResult() {
     return extension::vehicleMoveResult.exchange(0);
