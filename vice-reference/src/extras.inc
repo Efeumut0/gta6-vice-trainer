@@ -104,7 +104,14 @@ void move(Entity e,Vector3 pos) { ENTITY::SET_ENTITY_COORDS(e,pos,FALSE,FALSE,FA
 
 // Speeds come from the trainer's settings (extraControl set_speed), in metres per second.
 std::atomic<int> noclipSpeed{20}, freecamSpeed{10};
-bool keyHeld(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+// Keys count only while one of the game's windows is in front (as the ViceHook menu checks):
+// typing in another program must not move no clip or the free camera.
+bool gameFocused() {
+    DWORD pid = 0;
+    const HWND front = GetForegroundWindow();
+    return front && GetWindowThreadProcessId(front, &pid) && pid == GetCurrentProcessId();
+}
+bool keyHeld(int vk) { return gameFocused() && (GetAsyncKeyState(vk) & 0x8000) != 0; }
 // gta6master: Scarlett's GET_GAMEPLAY_CAM_ROT(2) gives radians (x pitch, z yaw). Should a build answer in
 // degrees, values outside the radian range show it and are converted from then on.
 bool cameraInDegrees = false;
@@ -135,6 +142,8 @@ struct FreecamState {
     int cam = 0;
     Vector3 pos{};
     float pitch = 0.f, yaw = 0.f;
+    float lookPitch = 0.f, lookYaw = 0.f; // the gameplay camera's last rotation, followed when the look input is silent
+    bool haveLook = false;
     Entity frozen{};
     ULONGLONG last = 0;
 } freecam;
@@ -589,8 +598,11 @@ int apply(Id id,int opt,Ped p) {
         break;
     }
     case NoRagdoll:
-        if (!nativeExists(0xA95AB1D54ED7C88Full)) return -6;
+        if (!nativeExists(0xA95AB1D54ED7C88Full) || !nativeExists(0xE4B883B7859ACA96ull)) return -6;
         PED::SET_PED_CAN_RAGDOLL(p, opt ? FALSE : TRUE);
+        // Falling off a bike or flying out through the windscreen is a separate state: 1 never,
+        // 0 the game's default (scripthook-vi and ghst-trainer "seatbelt", re-applied the same way).
+        PED::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(p, opt ? 1 : 0);
         lastRagdoll = GetTickCount64();
         break;
     case Relationship: {
@@ -600,9 +612,10 @@ int apply(Id id,int opt,Ped p) {
         if (!object) return -6;
         const float now = vh::invoke<float>(relationGet);
         if (!std::isfinite(now)) return -6;
-        constexpr int steps[] = {10, 25, 0, -10, -25, 0};
+        // Options from lowest to highest: set 0, -25, -10, +10, +25, set 100.
+        constexpr int steps[] = {0, -25, -10, 10, 25, 0};
         const int current = static_cast<int>(std::lround(now));
-        const int points = opt == 2 ? 100 : opt == 5 ? 0 : std::clamp(current + steps[opt], 0, 100);
+        const int points = opt == 0 ? 0 : opt == 5 ? 100 : std::clamp(current + steps[opt], 0, 100);
         if (!submitRelationship(points, object)) return -6;
         relationRequest = {points, object, GetTickCount64() + 250};
         activeOptions[id] = opt;
@@ -616,7 +629,9 @@ int apply(Id id,int opt,Ped p) {
         if (character < 0) return -1;
         const int level = criminalLevelOf(character);
         if (level < 0) return -6;
-        const int target = level + (opt ? -1 : 1);
+        // Level 0 is the heaviest record and 3 a clean one (fallback scores -85 .. 0), so "Artır"
+        // (option 0) moves toward 0 and "Azalt" toward 3.
+        const int target = level + (opt ? 1 : -1);
         if (target < 0 || target > 3) return level_limit;
         const auto now = GetTickCount64();
         criminalRequest = {true, character, target, 0, false, now, now};
@@ -646,7 +661,7 @@ void tickFreecam(Ped p) {
             completeAction(Freecam, -6);
             return;
         }
-        freecam = {cam, pos, pitch, yaw, mover, now};
+        freecam = {cam, pos, pitch, yaw, pitch, yaw, true, mover, now};
         if (nativeExists(0x311391AF095691A5ull) && nativeExists(0x77262BD6D89991A6ull)) {
             const float fov = CAM::GET_GAMEPLAY_CAM_FOV();
             if (std::isfinite(fov) && fov > 1.f && fov < 170.f) CAM::SET_CAM_FOV(cam, fov);
@@ -666,13 +681,32 @@ void tickFreecam(Ped p) {
         freecam.last = now;
         // Look and move from the game's own controls (mouse and pad), plus the no-clip keys.
         constexpr float turn = 1.5707964f; // 90 degrees a second at full deflection
-        const float lookX = PAD::GET_CONTROL_NORMAL(0, inputLookLR), lookY = PAD::GET_CONTROL_NORMAL(0, inputLookUD);
+        const bool focused = gameFocused();
+        const float lookX = focused ? PAD::GET_CONTROL_NORMAL(0, inputLookLR) : 0.f;
+        const float lookY = focused ? PAD::GET_CONTROL_NORMAL(0, inputLookUD) : 0.f;
+        const bool looked = (std::isfinite(lookX) && lookX != 0.f) || (std::isfinite(lookY) && lookY != 0.f);
         if (std::isfinite(lookX)) freecam.yaw -= lookX * turn * dt;
         if (std::isfinite(lookY)) freecam.pitch = std::clamp(freecam.pitch - lookY * turn * dt, -1.55f, 1.55f);
+        // The gameplay camera keeps turning with the mouse behind the script camera (no clip steers by it).
+        // When the look input reads nothing, its turn since the last frame turns the free camera.
+        float gamePitch = 0.f, gameYaw = 0.f;
+        if (cameraRotation(gamePitch, gameYaw)) {
+            if (freecam.haveLook && !looked && focused) {
+                float dYaw = gameYaw - freecam.lookYaw;
+                if (dYaw > 3.1415927f) dYaw -= 6.2831853f;
+                if (dYaw < -3.1415927f) dYaw += 6.2831853f;
+                freecam.yaw += dYaw;
+                freecam.pitch = std::clamp(freecam.pitch + (gamePitch - freecam.lookPitch), -1.55f, 1.55f);
+            }
+            freecam.lookPitch = gamePitch;
+            freecam.lookYaw = gameYaw;
+            freecam.haveLook = true;
+        }
         float forward = (keyHeld('W') ? 1.0f : 0.0f) - (keyHeld('S') ? 1.0f : 0.0f);
         float side = (keyHeld('D') ? 1.0f : 0.0f) - (keyHeld('A') ? 1.0f : 0.0f);
         const float up = (keyHeld(VK_SPACE) ? 1.0f : 0.0f) - (keyHeld(VK_CONTROL) ? 1.0f : 0.0f);
-        const float padForward = -PAD::GET_CONTROL_NORMAL(0, inputMoveUD), padSide = PAD::GET_CONTROL_NORMAL(0, inputMoveLR);
+        const float padForward = focused ? -PAD::GET_CONTROL_NORMAL(0, inputMoveUD) : 0.f;
+        const float padSide = focused ? PAD::GET_CONTROL_NORMAL(0, inputMoveLR) : 0.f;
         if (forward == 0.f && std::isfinite(padForward)) forward = padForward;
         if (side == 0.f && std::isfinite(padSide)) side = padSide;
         const float distance = static_cast<float>(freecamSpeed.load()) * (keyHeld(VK_SHIFT) ? 3.0f : 1.0f) * dt;
@@ -792,6 +826,7 @@ void tick(Ped p) {
         // gta6master re-applies SET_PED_CAN_RAGDOLL every 750 ms: the game turns it back on.
         lastRagdoll=GetTickCount64();
         PED::SET_PED_CAN_RAGDOLL(p,FALSE);
+        PED::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(p,1);
     }
     tickFreecam(p);
     if(int rate=activeOptions[Run]){

@@ -56,8 +56,8 @@ inline constexpr Feature features[] = {
     {Vehicle, "Araç hedefini bırak", "Araç işlemlerini normal araç seçimine döndürür.", {}, 0, false},
     {Movement, "Free cam", "Kamerayı karakterden ayırır. WASD, Boşluk ve Ctrl ile gezer, fare veya kolla bakarsın. Shift hızlandırır.", {"Kapalı", "Açık"}, 2, true},
     {Movement, "Free cam konumuna ışınlan", "Free cam açıkken karakteri kameranın bulunduğu noktaya taşır.", {}, 0, false},
-    {Player, "Ragdoll engeli", "Karakter çarpma, düşme ve patlamalarda yere yığılmaz, dik kalır.", {"Kapalı", "Açık"}, 2, true},
-    {Player, "İlişki puanı", "Lucia ile Jason arasındaki ilişki puanını artırır ya da kötü bir olay yaşanmış gibi düşürür.", {"+10", "+25", "100", "-10", "-25", "0"}, 6, false},
+    {Player, "Ragdoll engeli", "Karakter çarpma, düşme ve patlamalarda yere yığılmaz; araçtan ve motordan düşmez, camdan fırlamaz.", {"Kapalı", "Açık"}, 2, true},
+    {Player, "İlişki puanı", "Lucia ile Jason arasındaki ilişki puanını artırır ya da kötü bir olay yaşanmış gibi düşürür.", {"0", "-25", "-10", "+10", "+25", "100"}, 6, false},
     {Player, "Suç sicili seviyesi", "Oynadığın karakterin suç sicilini bir kademe artırır veya azaltır (0-3).", {"Artır", "Azalt"}, 2, false},
 };
 static_assert(sizeof(features)/sizeof(features[0]) == Count);

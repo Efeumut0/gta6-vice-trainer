@@ -13,6 +13,7 @@ alignas(16) uint8_t relationshipObjectBytes[0x200]{};
 float relationshipValue=40.f;
 int relationshipGradeSet=-1;
 int criminalRaw=2, criminalTransitions=0;
+int ragdollAllowed=-1, knockOff=-1;
 uint8_t* gameBase(){
     static uint8_t* image=[]{
         auto* bytes=new uint8_t[0x0A94B7A8+8]{};
@@ -102,6 +103,8 @@ VH_API uint64_t* nativeCall(){
             int(args[0])>=*reinterpret_cast<int*>(relationshipObjectBytes+0x18C)) relationshipValue=float(int(args[0]));
         break;
     case 0x3F29BC097139E9E0ull: relationshipGradeSet=int(args[0]);break;
+    case 0xA95AB1D54ED7C88Full: ragdollAllowed=int(args[2]);break; // ped (two cells), toggle
+    case 0xE4B883B7859ACA96ull: knockOff=int(args[2]);break;
     case 0x6BB683FC651CCE47ull: cells[0]=0xD058819Fu;break;
     case 0x6FD083FFCF8D1155ull: cells[0]=uint64_t(criminalRaw);break;
     case 0x8E7E5529D775CC9Full: cells[0]=0;break;
@@ -333,28 +336,60 @@ int main(){
     *reinterpret_cast<int*>(relationshipObjectBytes+0x188)=50;
     *reinterpret_cast<int*>(relationshipObjectBytes+0x18C)=0;
     relationshipObjectBytes[0x191]=1;
-    check(extraControl(submit_action,Relationship,2)==1,Relationship,2);
+    check(extraControl(submit_action,Relationship,5)==1,Relationship,5);
     extension::tick(player);
-    check(extraControl(tagged_results,0,0)==0 && relationshipValue==100.f,Relationship,2);
-    check(*reinterpret_cast<int*>(relationshipObjectBytes+0x188)==50 && relationshipObjectBytes[0x191]==1,Relationship,2);
+    check(extraControl(tagged_results,0,0)==0 && relationshipValue==100.f,Relationship,5);
+    check(*reinterpret_cast<int*>(relationshipObjectBytes+0x188)==50 && relationshipObjectBytes[0x191]==1,Relationship,5);
     testMillis+=300;
     extension::tick(player);
-    check(extraControl(tagged_results,0,0)==(Relationship+1)*256+128+Relationship+1 && relationshipGradeSet==3,Relationship,2);
+    check(extraControl(tagged_results,0,0)==(Relationship+1)*256+128+Relationship+1 && relationshipGradeSet==3,Relationship,5);
+    check(extraControl(submit_action,Relationship,2)==1,Relationship,2);
+    extension::tick(player);testMillis+=300;extension::tick(player);
+    check(extraControl(tagged_results,0,0)==(Relationship+1)*256+128+Relationship+1 && relationshipValue==90.f,Relationship,2);
+    // The options run from lowest to highest: 0 sets zero, then -25, -10, +10, +25.
     check(extraControl(submit_action,Relationship,3)==1,Relationship,3);
     extension::tick(player);testMillis+=300;extension::tick(player);
-    check(extraControl(tagged_results,0,0)==(Relationship+1)*256+128+Relationship+1 && relationshipValue==90.f,Relationship,3);
+    check(extraControl(tagged_results,0,0)==(Relationship+1)*256+128+Relationship+1 && relationshipValue==100.f,Relationship,3);
+    check(extraControl(submit_action,Relationship,1)==1,Relationship,1);
+    extension::tick(player);testMillis+=300;extension::tick(player);
+    check(extraControl(tagged_results,0,0)==(Relationship+1)*256+128+Relationship+1 && relationshipValue==75.f,Relationship,1);
+    check(extraControl(submit_action,Relationship,0)==1,Relationship,0);
+    extension::tick(player);testMillis+=300;extension::tick(player);
+    check(extraControl(tagged_results,0,0)==(Relationship+1)*256+128+Relationship+1 && relationshipValue==0.f,Relationship,0);
     // Criminal record: one game event per step until the level reads back.
-    criminalRaw=2;
-    check(extraControl(submit_action,CriminalRecord,0)==1,CriminalRecord,0);
-    extension::tick(player);
-    check(extraControl(tagged_results,0,0)==0 && criminalRaw==4,CriminalRecord,0);
-    testMillis+=1600;
-    extension::tick(player);
-    check(extraControl(tagged_results,0,0)==(CriminalRecord+1)*256+128+CriminalRecord+1,CriminalRecord,0);
+    // Level 0 (game value 2) is the heaviest record: "Azalt" (1) moves toward a clean record,
+    // "Artır" (0) cannot go past the heaviest.
     criminalRaw=2;
     check(extraControl(submit_action,CriminalRecord,1)==1,CriminalRecord,1);
     extension::tick(player);
-    check(extraControl(tagged_results,0,0)==(CriminalRecord+1)*256+128+level_limit,CriminalRecord,1);
+    check(extraControl(tagged_results,0,0)==0 && criminalRaw==4,CriminalRecord,1);
+    testMillis+=1600;
+    extension::tick(player);
+    check(extraControl(tagged_results,0,0)==(CriminalRecord+1)*256+128+CriminalRecord+1,CriminalRecord,1);
+    criminalRaw=2;
+    check(extraControl(submit_action,CriminalRecord,0)==1,CriminalRecord,0);
+    extension::tick(player);
+    check(extraControl(tagged_results,0,0)==(CriminalRecord+1)*256+128+level_limit,CriminalRecord,0);
+    // "Artır" from a clean record (game value 7) steps toward a heavier one.
+    criminalRaw=7;
+    check(extraControl(submit_action,CriminalRecord,0)==1,CriminalRecord,0);
+    extension::tick(player);
+    check(extraControl(tagged_results,0,0)==0 && criminalRaw==5,CriminalRecord,0);
+    testMillis+=1600;
+    extension::tick(player);
+    check(extraControl(tagged_results,0,0)==(CriminalRecord+1)*256+128+CriminalRecord+1,CriminalRecord,0);
+    // No ragdoll also keeps the player in the vehicle (1 = never knocked off), and both come back on off.
+    check(extraControl(submit_action,NoRagdoll,1)==1,NoRagdoll,1);
+    extension::tick(player);
+    check(ragdollAllowed==0 && knockOff==1,NoRagdoll,1);
+    ragdollAllowed=knockOff=-1;
+    testMillis+=800;
+    extension::tick(player);
+    check(ragdollAllowed==0 && knockOff==1,NoRagdoll,1);
+    check(extraControl(submit_action,NoRagdoll,0)==1,NoRagdoll,0);
+    extension::tick(player);
+    check(ragdollAllowed==1 && knockOff==0,NoRagdoll,0);
+    while(extraControl(tagged_results,0,0)!=0){}
     // Free cam: teleporting needs the camera; the camera goes away when it is turned off.
     check(extraControl(submit_action,FreecamTeleport,0)==1,FreecamTeleport,0);
     extension::tick(player);

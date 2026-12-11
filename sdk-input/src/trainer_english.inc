@@ -445,7 +445,7 @@
 {"Free cam konumuna ışınlan","Teleport to free cam"},
 {"Free cam açıkken karakteri kameranın bulunduğu noktaya taşır.","While free cam is on, moves your character to the camera's position."},
 {"Ragdoll engeli","No ragdoll"},
-{"Karakter çarpma, düşme ve patlamalarda yere yığılmaz, dik kalır.","Your character stays on their feet through hits, falls, and explosions."},
+{"Karakter çarpma, düşme ve patlamalarda yere yığılmaz; araçtan ve motordan düşmez, camdan fırlamaz.","Your character stays upright through crashes, falls and explosions, and never falls off a bike or flies out through the windscreen."},
 {"İlişki puanı","Relationship points"},
 {"Lucia ile Jason arasındaki ilişki puanını artırır ya da kötü bir olay yaşanmış gibi düşürür.","Raises the relationship between Lucia and Jason, or lowers it as if something bad happened."},
 {"Suç sicili seviyesi","Criminal record level"},
