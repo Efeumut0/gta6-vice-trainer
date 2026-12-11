@@ -687,7 +687,46 @@ std::vector<uint32_t> fitted_mod_items(Entity vehicle) {
     return items;
 }
 
+// Writes the car's mod items around a preset, so an in-game test shows what the preset changed
+// (paint and liveries are mod items too, per Kerosene's research/paint notes).
+void log_preset_items(const char* stage, uint32_t preset, const std::vector<uint32_t>& items) {
+    std::string line = "Vehicle preset ";
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%08X %s: %zu items:", preset, stage, items.size());
+    line += buf;
+    for (const uint32_t item : items) {
+        snprintf(buf, sizeof(buf), " %08X", item);
+        line += buf;
+    }
+    logLine(line.c_str());
+}
+
+// The full fitted list (slot:item), logged before and after a preset and again three seconds later.
+void log_preset_slots(const char* stage, uint32_t preset, Entity vehicle) {
+    std::vector<std::pair<uint32_t, uint32_t>> slots;
+    std::string line = "Vehicle preset ";
+    char buf[48];
+    if (!vehicle_access::read_mod_slots(vehicle, slots)) {
+        snprintf(buf, sizeof(buf), "%08X %s: slot list unreadable", preset, stage);
+        logLine(buf);
+        return;
+    }
+    snprintf(buf, sizeof(buf), "%08X %s slots (%zu):", preset, stage, slots.size());
+    line += buf;
+    for (const auto& [slot, item] : slots) {
+        snprintf(buf, sizeof(buf), " %08X:%08X", slot, item);
+        line += buf;
+    }
+    logLine(line.c_str());
+}
+struct PendingPresetLog { Entity vehicle{}; uint32_t preset = 0; ULONGLONG due = 0; } g_preset_log;
+
 void tick(Ped ped, Entity preferred_vehicle = Entity{}) {
+    if (g_preset_log.due && GetTickCount64() >= g_preset_log.due) {
+        if (vh::invoke<BOOL>(kDoesEntityExist, g_preset_log.vehicle))
+            log_preset_slots("3s later", g_preset_log.preset, g_preset_log.vehicle);
+        g_preset_log = {};
+    }
     runtime_catalog_tick(ped);
     sample_live_stats(ped, preferred_vehicle);
 
@@ -816,15 +855,23 @@ void tick(Ped ped, Entity preferred_vehicle = Entity{}) {
                     return;
                 }
                 g_work.original_mod_items = std::move(items);
+                log_preset_items("before", g_work.appearance_preset, g_work.original_mod_items);
+                log_preset_slots("before", g_work.appearance_preset, spawned);
                 g_work.preset_started_at = now;
                 vh::invoke<void>(kApplyVehiclePreset, spawned, g_work.appearance_preset);
                 return;
             }
             // A parts change is observable, but the native does not report the applied preset ID.
             if (items.empty() || items == g_work.original_mod_items) {
-                if (now - g_work.preset_started_at >= 2000) finish_work(StatusPresetUnconfirmed);
+                if (now - g_work.preset_started_at >= 2000) {
+                    log_preset_items("unchanged", g_work.appearance_preset, items);
+                    finish_work(StatusPresetUnconfirmed);
+                }
                 return;
             }
+            log_preset_items("after", g_work.appearance_preset, items);
+            log_preset_slots("after", g_work.appearance_preset, spawned);
+            g_preset_log = {spawned, g_work.appearance_preset, now + 3000};
         }
 
         g_work.postprocess_started = true;

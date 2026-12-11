@@ -170,6 +170,30 @@ int read_tracker(Entity vehicle, uint32_t& part, uint32_t& handle) {
     return unknown ? tracker_unknown : no_tracker;
 }
 
+// Every fitted item as (slot, item), from the same component list read_tracker walks. Paint and liveries
+// are items too (Kerosene research/paint: slots PAINT1 FDB508CB, PAINT2 96853611, PAINT3 5A3D8325, 32A87BF6).
+bool read_mod_slots(Entity vehicle, std::vector<std::pair<uint32_t,uint32_t>>& out) {
+    out.clear();
+    uint32_t handle=0;
+    if (!identity(vehicle,handle) ||
+        !signature(mods_offset,{0xB8,0x11,0x05,0x00,0x00,0x48,0x8D,0x15,0xD4,0x71,0xD5,0x05}))
+        return false;
+    const auto mods=component(handle,mods_offset);
+    uintptr_t entries=0;
+    uint32_t count=0;
+    if (!mods || !read(mods+0x304,count) || count>256 || !read(mods+0x308,entries) ||
+        (count && !entries) || entries>UINTPTR_MAX-count*sizeof(uintptr_t)) return false;
+    for (uint32_t i=0; i<count; ++i) {
+        uintptr_t entry=0,definition=0;
+        if (!read(entries+i*sizeof(entry),entry) || !entry || !read(entry+0x10,definition)) return false;
+        uint32_t slot=0,id=0;
+        if (definition && !read(definition+0x0C,slot)) return false;
+        if (!read(entry+0x20,id)) return false;
+        out.emplace_back(slot,id);
+    }
+    return true;
+}
+
 bool set_run_multiplier(Entity ped, float rate) {
     uint32_t handle=0;
     constexpr uintptr_t comp51_offset=0x04DA6540;

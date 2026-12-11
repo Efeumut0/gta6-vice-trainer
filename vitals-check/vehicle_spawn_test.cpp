@@ -108,8 +108,10 @@ bool read_lock(Entity, LockState&) { return false; }
 bool unlocked(const LockState&) { return true; }
 bool unlock(Entity) { return true; }
 int read_tracker(Entity, uint32_t&, uint32_t&) { return -10; }
+bool read_mod_slots(Entity, std::vector<std::pair<uint32_t, uint32_t>>&) { return false; }
 } // namespace vehicle_access
 
+static void logLine(const char*) {}
 #include "../vice-reference/src/vehicle_spawn.inc"
 
 #define require(cond) do { if (!(cond)) { std::fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); return 1; } } while (0)
