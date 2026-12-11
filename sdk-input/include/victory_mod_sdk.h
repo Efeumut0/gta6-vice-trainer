@@ -300,6 +300,9 @@ typedef struct victory_menu_api {
     int(VICTORY_MOD_CALL* setting_number)(const char* id);
     /* Adds a search source; call it from on_load. The title is copied. Returns 0 when refused. */
     int(VICTORY_MOD_CALL* add_search_source)(const victory_search_source* source);
+    /* Changes and saves a number setting (ids as setting_number), kept within its limits.
+     * Returns the value now set, or 0 for an id it does not know. */
+    int(VICTORY_MOD_CALL* set_setting_number)(const char* id, int value);
 } victory_menu_api;
 
 typedef struct victory_mod_host_api {

@@ -2175,6 +2175,24 @@ void VICTORY_MOD_CALL on_frame(const victory_mod_frame* frame) {
             const int speed = menu->setting_number(ids[i]);
             if (speed > 0 && speed != sent[i] && extra_control(extras::set_speed, i, speed)) sent[i] = speed;
         }
+        // The mouse wheel changes the speed of free cam or no clip, whichever is on (free cam first),
+        // while the menu is closed: one a notch below 10 m/s, then steps of 5.
+        const int notches = extra_control(extras::take_wheel);
+        const int which = extra_control(1, extras::Freecam) ? 1 : extra_control(1, extras::Noclip) ? 0 : -1;
+        if (notches && which >= 0 && !menu->is_open() &&
+            menu->struct_size >= offsetof(victory_menu_api, set_setting_number) + sizeof(menu->set_setting_number) &&
+            menu->set_setting_number) {
+            int speed = menu->setting_number(ids[which]);
+            for (int k = 0; k < std::abs(notches); ++k)
+                speed = notches > 0 ? (speed < 10 ? speed + 1 : speed / 5 * 5 + 5)
+                                    : (speed <= 10 ? speed - 1 : (speed - 1) / 5 * 5);
+            speed = menu->set_setting_number(ids[which], speed);
+            if (speed > 0) {
+                char text[120];
+                local_format(text, sizeof(text), which ? "Free cam hızı: %d m/sn" : "No clip hızı: %d m/sn", speed);
+                menu->notify(VICTORY_MENU_INFO, text);
+            }
+        }
     }
     update_extra_result();
     update_wanted_reset();

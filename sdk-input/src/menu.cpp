@@ -1159,8 +1159,8 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
     add("Sol alt bilgi yazısı","version_display","Menü kapalıyken sol alttaki mod menüsü ve sürüm yazısının görünümünü seçer.");
     add("Spam koruması","spam_protection","Kapalıyken ışınlanma beklemesini ve aynı özelliğin art arda spamlama engelini kaldırır.");
     add("Discord durumu","discord_presence","Discord profilinde Grand Theft Auto VI ve Modded yazısını gösterir.");
-    add("No clip hızı","noclip_speed","No clip uçuş hızı. Shift basılıyken üç katına çıkar.");
-    add("Free cam hızı","freecam_speed","Free cam hareket hızı. Shift basılıyken üç katına çıkar.");
+    add("No clip hızı","noclip_speed","No clip uçuş hızı. Shift basılıyken üç katına çıkar; açıkken fare tekerleğiyle de değişir.");
+    add("Free cam hızı","freecam_speed","Free cam hareket hızı. Shift basılıyken üç katına çıkar; açıkken fare tekerleğiyle de değişir.");
     if(request_update) {
         add("Otomatik güncelleme","auto_update","Açıkken trainer yeni sürümleri kendisi arar ve indirir. Kapalıyken yalnızca Güncellemeyi indir ile güncellenir.");
         add("Güncellemeyi indir","update","Yeni sürüm varsa indirir. Kurulum oyun kapandıktan sonra yapılır.");
@@ -1213,6 +1213,18 @@ int VICTORY_MOD_CALL api_setting_number(const char* id) {
     return speed_setting(id) ? speed_of(preferences,id) : 0;
 }
 
+int VICTORY_MOD_CALL api_set_setting_number(const char* id,int value) {
+    if(!id || !speed_setting(id)) return 0;
+    if(!preferences_loaded) { preferences=load(file()); preferences_loaded=true; publish_preferences(); }
+    value=std::clamp(value,menu_preferences::min_speed,menu_preferences::max_speed);
+    if(speed_of(preferences,id)!=value) {
+        auto next=preferences;
+        speed_of(next,id)=value;
+        save_preferences(std::move(next));
+    }
+    return speed_of(preferences,id);
+}
+
 const victory_menu_api menu_api = {
     sizeof(victory_menu_api),
     api_add_item,
@@ -1225,6 +1237,7 @@ const victory_menu_api menu_api = {
     api_spam_protection_enabled,
     api_setting_number,
     api_add_search_source,
+    api_set_setting_number,
 };
 
 } // namespace

@@ -9,6 +9,7 @@ inline constexpr int queue_full = -18, duplicate_request = -19, jump_speed_limit
 inline constexpr int freecam_off = -21, level_limit = -22, relationship_locked = -23, cancelled = -24;
 inline constexpr int discover_place_count = 1410; // vice-reference/src/discover_places.inc
 inline constexpr int set_speed = 7; // extraControl: id 0 noclip, 1 free cam; option metres per second
+inline constexpr int take_wheel = 8; // extraControl: mouse wheel notches since the last call, up positive
 inline constexpr int tagged_results = 5, submit_action = 6, toggle_at_execution = 15;
 enum Id { Jump, Run, Launch, Step, Partner, Bring, Repair, Wash, Tyres, Flip, Boost, Stop, CarJump, Doors, Engine, Headlights, AutoRepair, Nearest, Kit, Stars, AllVitals, Clock, ShiftClock, FreezeClock, Slow, Weather, Gravity, Traffic, Peds, Scatter, Radio, Camera, Effects, RemoveTracker, DisableAlarm, Refuel, Nitro, ExplosiveAmmo, OneShotKill, Noclip, SelectVehicleTarget, ClearVehicleTarget, Freecam, FreecamTeleport, NoRagdoll, Relationship, CriminalRecord, RevealMap, DiscoverPlaces, Count };
 struct Feature { Page page; const char* label; const char* description; const char* choices[13]; int count; bool toggle; };

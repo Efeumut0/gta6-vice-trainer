@@ -1351,6 +1351,17 @@ extern "C" __declspec(dllexport) int extraControl(int operation,int id,int optio
     if(operation==tagged_results)return option==1 ? 1 : nextResult(true);
     if(operation==3)return vehicle_target::view(id);
     if(operation==4){ spamProtection.store(id!=0,std::memory_order_relaxed); return 1; }
+    if(operation==take_wheel){
+        // Whole notches only; a smooth wheel's part of a notch waits for the rest. Turned while another
+        // window is in front, it does not count.
+        static int rest=0;
+        const int turned=rawWheelTake();
+        if(!gameFocused()){rest=0;return 0;}
+        rest+=turned;
+        const int notches=rest/WHEEL_DELTA;
+        rest-=notches*WHEEL_DELTA;
+        return notches;
+    }
     if(operation==set_speed){
         if(option<1 || option>200 || (id!=0 && id!=1))return 0;
         (id==0 ? noclipSpeed : freecamSpeed).store(option,std::memory_order_relaxed);

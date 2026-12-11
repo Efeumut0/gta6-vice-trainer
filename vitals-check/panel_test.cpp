@@ -414,6 +414,11 @@ static void preferences_interactions() {
     // Automatic updates: on unless turned off, and kept through a save and a load.
     auto stored=menu_preferences::load(menu_preferences::file());
     if(!stored.auto_update || !menu::auto_updates_enabled()) std::exit(57);
+    // A speed set from outside the menu (the mouse wheel): kept within its limits and saved.
+    if(menu::api()->set_setting_number("freecam_speed",500)!=100 || menu::api()->setting_number("freecam_speed")!=100 ||
+       menu_preferences::load(menu_preferences::file()).freecam_speed!=100 ||
+       menu::api()->set_setting_number("noclip_speed",0)!=1 || menu::api()->set_setting_number("language",3)!=0) std::exit(59);
+    stored=menu_preferences::load(menu_preferences::file());
     stored.auto_update=false;
     if(!menu_preferences::save(menu_preferences::file(),stored) ||
        menu_preferences::load(menu_preferences::file()).auto_update) std::exit(58);

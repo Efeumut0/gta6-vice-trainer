@@ -51,6 +51,8 @@ float controlLook=0.f, camYaw=0.f;
 long mouseDX=0, mouseDY=0;
 float padSticks[4]{};
 bool padConnected=false;
+int wheelTurned=0;
+int rawWheelTake(){const int t=wheelTurned;wheelTurned=0;return t;}
 bool rawMouseTake(long& dx,long& dy){dx=mouseDX;dy=mouseDY;mouseDX=mouseDY=0;return dx||dy;}
 bool padSticksRaw(float sticks[4]){std::memcpy(sticks,padSticks,sizeof(padSticks));return padConnected;}
 void larpMouseSettings(float& sensitivity,bool& invertY){sensitivity=1.f;invertY=false;}
@@ -490,6 +492,10 @@ int main(){
     extension::tick(player);
     check(extraControl(tagged_results,0,0)==(Freecam+1)*256+128+Freecam+1 && extension::freecam.cam==0,Freecam,0);
     check(extraControl(set_speed,0,40)==1 && extension::noclipSpeed==40 && extraControl(set_speed,1,0)==0,Noclip,0);
+    // Mouse wheel: whole notches, a smooth wheel's part of a notch kept for the next call.
+    wheelTurned=360;check(extraControl(take_wheel,0,0)==3,Noclip,1);
+    wheelTurned=-60;check(extraControl(take_wheel,0,0)==0,Noclip,2);
+    wheelTurned=-60;check(extraControl(take_wheel,0,0)==-1,Noclip,3);
     ready=false;check(!extraControl(0,Clock,0),Clock,0);
     // Reveal map: every 25 m point of the bounds with the one fog map, then a single update.
     ready=true;

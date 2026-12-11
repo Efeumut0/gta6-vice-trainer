@@ -52,6 +52,8 @@ bool padSticksRaw(float sticks[4]);
 // Mouse motion in counts since the last call, as the game itself reads it (GetRawInputData), so no script
 // can hold it back. False when the mouse has not moved.
 bool rawMouseTake(long& dx, long& dy);
+// Mouse wheel turned since the last call, read the same way: WHEEL_DELTA (120) a notch, up positive.
+int rawWheelTake();
 // LARP's mouse settings (Larp\controls.ini): look sensitivity and inverted up and down.
 void larpMouseSettings(float& sensitivity, bool& invertY);
 void inputEndFrame();

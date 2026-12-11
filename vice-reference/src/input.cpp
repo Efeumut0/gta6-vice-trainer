@@ -41,16 +41,20 @@ constexpr WORD kPadNav = XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN | XIN
 using RawFn = UINT(WINAPI*)(HRAWINPUT, UINT, LPVOID, PUINT, UINT);
 RawFn g_raw;
 std::atomic<long long> g_mouseX, g_mouseY;
+std::atomic<int> g_wheel;  // WHEEL_DELTA (120) a notch, up positive
 std::atomic<HRAWINPUT> g_lastRaw{nullptr};
 
 UINT WINAPI hkRaw(HRAWINPUT input, UINT command, LPVOID data, PUINT size, UINT header) {
     const UINT r = g_raw(input, command, data, size, header);
     if (command == RID_INPUT && data && r != UINT(-1) && r >= offsetof(RAWINPUT, data) + sizeof(RAWMOUSE)) {
         const auto* raw = static_cast<const RAWINPUT*>(data);
-        if (raw->header.dwType == RIM_TYPEMOUSE && !(raw->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) &&
-            g_lastRaw.exchange(input) != input) {
-            g_mouseX += raw->data.mouse.lLastX;
-            g_mouseY += raw->data.mouse.lLastY;
+        if (raw->header.dwType == RIM_TYPEMOUSE && g_lastRaw.exchange(input) != input) {
+            if (!(raw->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
+                g_mouseX += raw->data.mouse.lLastX;
+                g_mouseY += raw->data.mouse.lLastY;
+            }
+            if (raw->data.mouse.usButtonFlags & RI_MOUSE_WHEEL)
+                g_wheel += static_cast<SHORT>(raw->data.mouse.usButtonData);
         }
     }
     return r;
@@ -174,6 +178,8 @@ bool rawMouseTake(long& dx, long& dy) {
     dy = static_cast<long>(g_mouseY.exchange(0));
     return dx || dy;
 }
+
+int rawWheelTake() { return g_wheel.exchange(0); }
 
 void larpMouseSettings(float& sensitivity, bool& invertY) {
     sensitivity = 1.f;
