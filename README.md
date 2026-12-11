@@ -30,7 +30,7 @@ Download the Windows ZIP from [Releases](https://github.com/Efeumut0/gta6-vice-t
 
 ## Updates
 
-Automatic updates are off by default. With **Settings → Automatic updates** on, the trainer starts checking about three seconds after startup, checks again every ten minutes, and downloads a newer signed release when available. **Settings → Download update** starts the same check on demand, whether automatic updates are on or off. Top-screen notices show the version being downloaded and when the package is ready. The F5 label continues to show the running version while an update is pending. Installation waits until the game closes, and the next launch shows the completed version change.
+Automatic updates are on by default and can be turned off in **Settings → Automatic updates**. While on, the trainer starts checking about three seconds after startup, checks again every ten minutes, and downloads a newer signed release when available. **Settings → Download update** starts the same check on demand, whether automatic updates are on or off. Top-screen notices show the version being downloaded and when the package is ready. The F5 label continues to show the running version while an update is pending. Installation waits until the game closes, and the next launch shows the completed version change.
 
 Run `powershell -NoProfile -File .\Update.ps1` from the extracted package to check the signature and see the latest version. Run it with `-Mode Install` to install the verified release after closing the game. For LARP, add `-LarpMods <path-to-Larp-mods>`. The updater backs up installed DLLs before replacing them. Keep `ReleasePublicKey.xml` next to the script.
 
