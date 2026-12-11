@@ -2,7 +2,8 @@ param(
     [ValidateSet('Check','Install')][string]$Mode = 'Check',
     [string]$LarpMods,
     [string]$InstalledVersion,
-    [string]$BackupRoot = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'GTA VI Mod Yedekleri'),
+    # The rollback copy lives next to the update journal, never on the desktop, and is removed once the install ends.
+    [string]$BackupRoot = (Join-Path $env:LOCALAPPDATA 'GTA6ViceTrainer\backups'),
     [switch]$WaitForExit,
     [int]$HostProcessId,
     [string]$StatusPath
@@ -118,6 +119,12 @@ function Restore-Update($Record) {
         }
     }
     [IO.File]::Delete($journal)
+    Remove-UpdateBackup $Record.backup
+}
+
+function Remove-UpdateBackup([string]$Path) {
+    try { if ($Path -and [IO.Directory]::Exists($Path)) { [IO.Directory]::Delete($Path,$true) } }
+    catch { Write-Warning 'Could not remove the update backup.' }
 }
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -272,8 +279,9 @@ try {
             if ((Get-Sha256 $target) -cne (Get-Sha256 $source)) { throw "Could not verify $target" }
         }
         [IO.File]::Delete($journal)
+        Remove-UpdateBackup $backup
         Write-UpdateEvent installed $previousVersion $nextVersion
-        Write-Output "Installed $version. Backup: $backup"
+        Write-Output "Installed $version."
     } catch {
         Restore-Update $record
         throw

@@ -148,7 +148,9 @@ try {
             throw 'In-game updater was not installed'
         }
     }
-    if (-not (Get-ChildItem -LiteralPath $backup -Recurse -Filter 'restore.json')) { throw 'Backup manifest missing' }
+    if (Get-ChildItem -LiteralPath $backup -Recurse -Filter 'restore.json' -ErrorAction SilentlyContinue) {
+        throw 'A finished update left its backup behind'
+    }
 
     $sdkOnly = $roots[0]
     $newer = $roots[1]
