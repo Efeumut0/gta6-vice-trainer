@@ -177,21 +177,37 @@ static void preferences_interactions() {
     tick(VK_RETURN);
     tick();
     tick(VK_BACK);
-    if(menu::preferences.key("action.heal")) std::exit(33);
+    if(menu::preferences.key("action.heal")) std::exit(53);
     tick(VK_RETURN);
     tick();
     tick(VK_XBUTTON1);
-    if(menu::preferences.key("action.heal")!=VK_XBUTTON1 || menu::key_name(VK_XBUTTON1)!="Mouse 4") std::exit(33);
+    if(menu::preferences.key("action.heal")!=VK_XBUTTON1 || menu::key_name(VK_XBUTTON1)!="Mouse 4") std::exit(54);
     tick(VK_RETURN);
     tick();
-    tick(VK_ESCAPE);
-    if(menu::preferences.key("action.heal")) std::exit(33);
+    tick(VK_ESCAPE); // Esc only cancels: the shortcut stays
+    if(menu::preferences.key("action.heal")!=VK_XBUTTON1 || !menu::capture_binding.empty()) std::exit(48);
     tick(VK_RETURN);
     tick();
+    tick(VK_DELETE);
+    if(menu::preferences.key("action.heal")) std::exit(49);
+    tick(VK_RETURN);
+    // A key held while the capture opens does not stall it; the next press is taken.
+    heldKey=VK_F3;
+    tick();
+    pressedKey=0;
+    tick(VK_F3);
+    heldKey=0;
+    if(menu::preferences.key("action.heal")!=VK_F3) std::exit(50);
+    tick(VK_RETURN);
+    tick();
+    heldKey=VK_CONTROL;tick(VK_CONTROL); // Ctrl alone starts a combination, it does not end capture
+    pressedKey=0;
+    if(menu::capture_binding.empty()) std::exit(51);
     tick(VK_XBUTTON1);
-    if(menu::preferences.key("action.heal")!=VK_XBUTTON1) std::exit(33);
+    heldKey=0;
+    if(menu::preferences.key("action.heal")!=(menu_preferences::ModCtrl|VK_XBUTTON1)) std::exit(56);
     const auto saved_mouse=menu_preferences::load(menu_preferences::file());
-    if(saved_mouse.key("action.heal")!=VK_XBUTTON1) std::exit(33);
+    if(saved_mouse.key("action.heal")!=(menu_preferences::ModCtrl|VK_XBUTTON1)) std::exit(55);
 
     menu::open=false;
     menu::configure_updates("0.14.2",nullptr);

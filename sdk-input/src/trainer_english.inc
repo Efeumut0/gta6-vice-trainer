@@ -42,7 +42,7 @@
 {"Büyük adım","Large step"},
 {"Seç ve yeni tuşa bas (Ctrl/Shift/Alt kombinasyonu desteklenir).","Select and press a new key (supports Ctrl/Shift/Alt combos)."},
 {"Seç ve yeni tuşa bas. Kısayol, işlemin seçili değerini uygular (Ctrl/Shift/Alt desteklenir).","Select and press a new key. The shortcut applies the action's selected value (supports Ctrl/Shift/Alt)."},
-{"Bir tuşa veya kol düğmesine bas. Esc iptal eder, Backspace işlem kısayolunu kaldırır.","Press a key or pad button. Esc cancels. Backspace clears an action shortcut."},
+{"Bir tuşa veya kol düğmesine bas. Esc iptal eder, Backspace veya Delete işlem kısayolunu kaldırır.","Press a key or pad button. Esc cancels. Backspace or Delete clears an action shortcut."},
 {"Bu tuş zaten atanmış","That key is already assigned."},
 {"Ayarlar kaydedilemedi","Could not save settings."},
 {"Tuş bekleniyor","Press a key"},

@@ -25,6 +25,7 @@ set(host_support_sources
     src/menu.cpp
     src/discord_presence.cpp
     src/pad_input.cpp
+    src/key_hook.cpp
     src/game/core.cpp
     src/game/focus.cpp
     src/game/wallet.cpp

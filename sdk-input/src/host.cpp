@@ -12,6 +12,7 @@
 #include "host.h"
 #include "discord_presence.h"
 #include "pad_input.h"
+#include "key_hook.h"
 #include "update_runner.h"
 
 #include <algorithm>
@@ -646,6 +647,8 @@ void poll_keys() {
     previous_keys = current_keys;
     for (size_t key = 0; key < current_keys.size(); ++key) {
         current_keys[key] = (GetAsyncKeyState(static_cast<int>(key)) & 0x8000) != 0;
+        // The keyboard hook also catches taps shorter than a frame and keys another mod hides.
+        if (key_hook::down_or_tapped(static_cast<unsigned>(key))) current_keys[key] = true;
     }
     // Pads never show in GetAsyncKeyState: their buttons are given as VK_GAMEPAD_* keys.
     const uint32_t pad = pad_input::buttons();
@@ -1674,6 +1677,7 @@ DWORD WINAPI start(LPVOID) {
     const bool render_hooks_installed = !external_requested && install_render_hooks();
     updater.configure(sdk_directory(),host_module);
     menu::configure_updates(TRAINER_VERSION,[]{updater.start(true);});
+    key_hook::start();
     load_mods();
     discord_presence::start();
     sdk_log(VICTORY_MOD_LOG_INFO, "Victory Mod SDK host ready");
@@ -1767,6 +1771,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     } else if (reason == DLL_PROCESS_DETACH) {
         stopping = true;
         discord_presence::stop();
+        key_hook::stop();
     }
     return TRUE;
 }

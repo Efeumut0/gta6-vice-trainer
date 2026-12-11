@@ -626,7 +626,7 @@ void VICTORY_MOD_CALL setting_activate(void* user) {
     } else {
         capture_binding=row.id;
         capture_armed=false;
-        status="Bir tuşa veya kol düğmesine bas. Esc iptal eder, Backspace işlem kısayolunu kaldırır.";
+        status="Bir tuşa veya kol düğmesine bas. Esc iptal eder, Backspace veya Delete işlem kısayolunu kaldırır.";
         status_tone=VICTORY_MENU_INFO;
         status_age=0;
     }
@@ -732,22 +732,25 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
 }
 
 void capture_key(const victory_mod_frame* frame) {
-    if(!capture_armed) {
-        for(unsigned key=1;key<255;++key) if(frame->key_down(key)) return;
-        capture_armed=true;
-        return;
-    }
+    // The frame that opened the capture is skipped (its Enter or click). Waiting for every key to be
+    // released instead never ended on machines that report a key as held all the time, so only new
+    // presses count: a key already held when the capture opened is not taken.
+    if(!capture_armed) { capture_armed=true; return; }
     for(unsigned key=1;key<255;++key) {
         if(!frame->key_pressed(key)) continue;
         const bool is_action = capture_binding.starts_with("action.");
-        if(key==VK_ESCAPE && !is_action) { capture_binding.clear(); status="Hazır"; return; }
-        const bool remove=(key==VK_BACK || key==VK_ESCAPE) && is_action;
+        if(key==VK_ESCAPE) { capture_binding.clear(); status="Hazır"; return; }
+        // Shift, Ctrl and Alt start a combination (Ctrl + F3): pressing one first must not end the
+        // capture. Only "Büyük adım", a modifier itself by default, takes them alone.
+        const bool modifier=key==VK_SHIFT || key==VK_CONTROL || key==VK_MENU;
+        if(modifier && capture_binding!="menu.large_step") continue;
+        const bool remove=(key==VK_BACK || key==VK_DELETE) && is_action;
         if(!remove && !allowed(key)) continue;
         unsigned mods = 0;
         if(frame->key_down(VK_CONTROL)) mods |= ModCtrl;
         if(frame->key_down(VK_SHIFT)) mods |= ModShift;
         if(frame->key_down(VK_MENU)) mods |= ModAlt;
-        const unsigned encoded = remove ? 0 : (mods | key);
+        const unsigned encoded = remove ? 0 : (modifier ? key : (mods | key)); // a lone modifier has no modifier of its own
         auto next=preferences;
         if(!next.set(capture_binding,encoded)) {
             api_set_status(VICTORY_MENU_BAD,translate("Bu tuş zaten atanmış"));
