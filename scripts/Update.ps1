@@ -35,6 +35,14 @@ function Write-UpdateEvent([string]$Phase,[string]$From = '',[string]$To = '') {
     }
 }
 
+# Names the ZIP being downloaded and its size, so the game can draw a progress bar from the file's growth.
+function Write-DownloadTarget([string]$Path,[long]$Size) {
+    if ($StatusPath) {
+        try { [IO.File]::WriteAllText("$StatusPath.download","$Path|$Size",[Text.UTF8Encoding]::new($false)) }
+        catch { Write-Warning 'Could not record the download target.' }
+    }
+}
+
 function Get-RunningGame {
     $processes = @(Get-Process -Name 'game_scarlett_master' -ErrorAction SilentlyContinue)
     if ($HostProcessId -gt 0) {
@@ -213,6 +221,7 @@ try {
         return
     }
     $package = Join-Path $scratch 'release.zip'
+    Write-DownloadTarget $package $manifest.size
     Write-UpdateEvent downloading $previousVersion $nextVersion
     Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri $manifest.url -OutFile $package
     if ((Get-Item -LiteralPath $package).Length -ne $manifest.size -or (Get-Sha256 $package) -cne $manifest.sha256) {
@@ -296,5 +305,6 @@ try {
 } finally {
     if ($ownsMutex) { $mutex.ReleaseMutex() }
     $mutex.Dispose()
+    if ($StatusPath) { Remove-Item -LiteralPath "$StatusPath.download" -Force -ErrorAction SilentlyContinue }
     [IO.Directory]::Delete($scratch,$true)
 }

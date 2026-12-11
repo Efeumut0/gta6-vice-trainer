@@ -1,5 +1,7 @@
 #pragma once
 #include <Windows.h>
+#include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -41,6 +43,32 @@ class Runner {
     bool history_read_=false;
     bool (*automatic_)()=nullptr;
     update_feed::Event last_event_{};
+    std::filesystem::path download_path_;
+    uint64_t download_total_=0;
+
+    // Follows the ZIP the updater named in <feed>.download while it grows.
+    void track_download() {
+        if(download_path_.empty()) {
+            auto target=feed_;
+            target+=L".download";
+            const auto text=read_feed(target);
+            const auto bar=text.rfind('|');
+            if(bar==text.npos || bar==0) return;
+            const auto size=std::strtoull(text.c_str()+bar+1,nullptr,10);
+            const int length=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),static_cast<int>(bar),nullptr,0);
+            if(length<=0 || !size) return;
+            std::wstring path(static_cast<size_t>(length),L'\0');
+            MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),static_cast<int>(bar),path.data(),length);
+            download_path_=path;
+            download_total_=size;
+        }
+        WIN32_FILE_ATTRIBUTE_DATA data{};
+        uint64_t received=0;
+        if(GetFileAttributesExW(download_path_.c_str(),GetFileExInfoStandard,&data)) {
+            received=(static_cast<uint64_t>(data.nFileSizeHigh)<<32)|data.nFileSizeLow;
+        }
+        menu::update_download(received,download_total_);
+    }
 
     static void clear_zone_identifier(const std::filesystem::path& path) {
         const auto stream=path.wstring()+L":Zone.Identifier";
@@ -91,7 +119,7 @@ public:
             for(const auto& entry : std::filesystem::directory_iterator(helpers,error)) {
                 if(!entry.is_regular_file(error)) continue;
                 const auto name=entry.path().filename().wstring();
-                if(name.starts_with(L"progress-") && name.ends_with(L".log")) {
+                if(name.starts_with(L"progress-") && (name.ends_with(L".log") || name.ends_with(L".log.download"))) {
                     std::filesystem::remove(entry.path(),error);
                 }
             }
@@ -158,6 +186,8 @@ public:
         terminal_=false;
         manual_=manual;
         last_event_={};
+        download_path_.clear();
+        download_total_=0;
     }
 
     void tick() {
@@ -191,6 +221,7 @@ public:
                 event->phase=="installed" || event->phase=="failed";
             menu::show_update(*event,manual_);
         }
+        if(last_event_.phase=="downloading") track_download();
         if(WaitForSingleObject(process_,0)==WAIT_OBJECT_0) {
             DWORD exit_code=0;
             GetExitCodeProcess(process_,&exit_code);
@@ -198,9 +229,13 @@ public:
             process_=nullptr;
             if(!terminal_) {
                 host::log(VICTORY_MOD_LOG_WARNING,("Updater exited unexpectedly (code "+std::to_string(exit_code)+")").c_str());
-                if(manual_) menu::show_update({"failed",{},{}},true);
+                // A download cut short takes its progress bar down with a failure notice.
+                if(manual_ || last_event_.phase=="downloading") menu::show_update({"failed",{},{}},true);
             }
             DeleteFileW(feed_.c_str());
+            auto target=feed_;
+            target+=L".download";
+            DeleteFileW(target.c_str());
         }
     }
 };

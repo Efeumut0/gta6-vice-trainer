@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <cwctype>
 #include <list>
 #include <string>
 #include <vector>
@@ -43,6 +44,15 @@ struct Notice {
 std::vector<Item> items;
 std::vector<Info> infos;
 std::vector<Notice> notices;
+// The header's search box. While it has focus, typed keys go into the query, not to shortcuts.
+std::string search_query;
+bool search_focused = false;
+float search_blink = 0.0f;
+// While an update downloads, a progress bar and its line sit above the notices.
+bool download_active = false;
+std::string download_label;
+uint64_t download_received = 0;
+uint64_t download_total = 0;
 uint32_t generation = 0; // bumped whenever items or infos change
 
 void* current_owner = nullptr;
@@ -65,7 +75,7 @@ Repeat horizontal, vertical;
 struct Hit {
     float x, y, w, h;
     size_t item;
-    enum Kind { Activate, Adjust, Tab, Close, Drag } kind;
+    enum Kind { Activate, Adjust, Tab, Close, Drag, Search } kind;
     int argument;
     bool contains(float px, float py) const {
         return px >= x && py >= y && px < x+w && py < y+h;
@@ -109,10 +119,67 @@ struct Translation { std::string_view turkish; const char* english; };
 constexpr Translation translations[] = {
 #include "trainer_english.inc"
 };
+// Lower case without Turkish marks, so "isinlan" finds "Işınlan" and "IŞINLAN".
+std::wstring search_fold(std::string_view utf8) {
+    std::wstring wide;
+    const int length=MultiByteToWideChar(CP_UTF8,0,utf8.data(),static_cast<int>(utf8.size()),nullptr,0);
+    if(length<=0) return wide;
+    wide.resize(static_cast<size_t>(length));
+    MultiByteToWideChar(CP_UTF8,0,utf8.data(),static_cast<int>(utf8.size()),wide.data(),length);
+    for(auto& ch : wide) {
+        switch(ch) {
+        case L'I': case 0x130: case 0x131: ch=L'i'; break;
+        case 0x15E: case 0x15F: ch=L's'; break;
+        case 0x11E: case 0x11F: ch=L'g'; break;
+        case 0xDC: case 0xFC: ch=L'u'; break;
+        case 0xD6: case 0xF6: ch=L'o'; break;
+        case 0xC7: case 0xE7: ch=L'c'; break;
+        default: ch=static_cast<wchar_t>(std::towlower(ch)); break;
+        }
+    }
+    return wide;
+}
+
+// Keys that type a character: letters, digits, space and the punctuation keys.
+bool types_text(unsigned vk) {
+    return (vk>='0' && vk<='9') || (vk>='A' && vk<='Z') || vk==VK_SPACE ||
+        (vk>=VK_NUMPAD0 && vk<=VK_DIVIDE) || (vk>=VK_OEM_1 && vk<=VK_OEM_3) ||
+        (vk>=VK_OEM_4 && vk<=VK_OEM_8) || vk==VK_OEM_102;
+}
+
 const char* VICTORY_MOD_CALL translate(const char* text) {
     if(!text || !preferences.english) return text;
     const auto it=std::ranges::find(translations,std::string_view(text),&Translation::turkish);
     return it==std::end(translations) ? text : it->english;
+}
+
+// What the keys pressed this frame type, through the active keyboard layout (Turkish letters too).
+std::string typed_text(const victory_mod_frame* frame) {
+    if(frame->key_down(VK_CONTROL) || frame->key_down(VK_MENU)) return {};
+    BYTE state[256]{};
+    if(frame->key_down(VK_SHIFT)) state[VK_SHIFT]=0x80;
+    if(GetKeyState(VK_CAPITAL)&1) state[VK_CAPITAL]=0x01;
+    const HKL layout=GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(),nullptr));
+    std::string text;
+    for(unsigned vk=0x20;vk<0xFF;++vk) {
+        if(!types_text(vk) || !frame->key_pressed(vk)) continue;
+        wchar_t chars[8]{};
+        // Flag 4: leaves the keyboard's dead-key state alone.
+        const int count=ToUnicodeEx(vk,MapVirtualKeyExW(vk,MAPVK_VK_TO_VSC,layout),state,chars,8,4,layout);
+        for(int i=0;i<count;++i) {
+            if(chars[i]<0x20) continue;
+            char utf8[8];
+            const int bytes=WideCharToMultiByte(CP_UTF8,0,&chars[i],1,utf8,sizeof(utf8),nullptr,nullptr);
+            if(bytes>0) text.append(utf8,static_cast<size_t>(bytes));
+        }
+    }
+    return text;
+}
+
+bool search_matches(const Item& item,const std::wstring& query) {
+    if(item.callbacks.tab_count || (!item.callbacks.on_activate && !item.callbacks.on_adjust)) return false;
+    return search_fold(translate(item.label.c_str())).find(query)!=std::wstring::npos ||
+        search_fold(item.label).find(query)!=std::wstring::npos;
 }
 std::string base_key_name(unsigned key) {
     if(!key) return translate("Atanmamış");
@@ -276,6 +343,24 @@ int axis_input(const victory_mod_frame* frame, Repeat& state, int negative, int 
 
 void draw_notices(const victory_mod_frame* frame) {
     float y = 24.0f;
+    if (download_active) {
+        constexpr float bar_width = 360.0f;
+        constexpr float bar_height = 10.0f;
+        const double fraction = download_total ? std::min(1.0, static_cast<double>(download_received) / download_total) : 0.0;
+        frame->draw_rect(24.0f, y, bar_width, bar_height, 0xFFFFFF33);
+        if (fraction > 0.0) frame->draw_rect(24.0f, y, static_cast<float>(bar_width * fraction), bar_height, tone_color(VICTORY_MENU_INFO));
+        y += bar_height + 10.0f;
+        std::string line = download_label;
+        if (download_total) {
+            const int percent = static_cast<int>(fraction * 100.0);
+            char progress[96];
+            std::snprintf(progress, sizeof(progress), preferences.english ? " · %d%% (%.1f / %.1f MB)" : " · %%%d (%.1f / %.1f MB)",
+                percent, download_received / 1048576.0, download_total / 1048576.0);
+            line += progress;
+        }
+        draw_text(frame, 24.0f, y, 22.0f, tone_color(VICTORY_MENU_INFO), line.c_str());
+        y += 36.0f;
+    }
     for (auto& notice : notices) {
         notice.left -= frame->delta_seconds;
         draw_text(frame, 24.0f, y, 22.0f, notice.tone == VICTORY_MENU_GOOD ? 0x76E6A7FF : tone_color(notice.tone),
@@ -408,7 +493,43 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     draw_text(frame,right-15,horizon-10,18,shell,"×");
     const float iw=text_width(frame,15,index);
     const float titleX=center+8*unit, titleSize=spacious ? 32.f : 21.f;
-    draw_text(frame,titleX,horizon-titleSize/2,titleSize,shell,fit(title,titleSize,right-titleX-iw-45).c_str());
+    // Search box between the title and the counter, in the header's own colors.
+    const float boxRight=right-iw-44, boxH=spacious ? 30.f : 22.f, searchSize=spacious ? 15.f : 13.f;
+    const float boxW=std::clamp(boxRight-titleX-text_width(frame,titleSize,title)-24.f,96.f,spacious ? 200.f : 140.f);
+    const float boxX=boxRight-boxW, boxY=std::floor(horizon-boxH/2);
+    targets.push_back({boxX,boxY,boxW,boxH,0,Hit::Search,0});
+    const bool boxHot=search_focused || Hit{boxX,boxY,boxW,boxH,0,Hit::Search,0}.contains(pointer_x,pointer_y);
+    frame->draw_rect(boxX,boxY,boxW,boxH,with_opacity(boxHot ? 0x0E2029FF : 0x112630FF,opacity));
+    frame->draw_rect(boxX,boxY+boxH-(search_focused ? 2.f : 1.f),boxW,search_focused ? 2.f : 1.f,
+        search_focused ? lagoon : with_opacity(0x78D5CC66,100));
+    // A small lens and handle drawn from rectangles.
+    const float lens=spacious ? 9.f : 7.f, lx=boxX+9, ly=std::floor(boxY+(boxH-lens)/2-1);
+    const uint32_t iconInk=search_focused || !search_query.empty() ? lagoon : 0x78D5CC99;
+    frame->draw_rect(lx+1,ly,lens-2,1.5f,iconInk);
+    frame->draw_rect(lx+1,ly+lens-1.5f,lens-2,1.5f,iconInk);
+    frame->draw_rect(lx,ly+1,1.5f,lens-2,iconInk);
+    frame->draw_rect(lx+lens-1.5f,ly+1,1.5f,lens-2,iconInk);
+    frame->draw_rect(lx+lens-1,ly+lens-1,2,2,iconInk);
+    frame->draw_rect(lx+lens+0.5f,ly+lens+0.5f,2,2,iconInk);
+    const float textX=lx+lens+9, textRoom=boxX+boxW-8-textX;
+    if(search_query.empty() && !search_focused) {
+        draw_text(frame,textX,boxY+(boxH-searchSize)/2-1,searchSize,0x78D5CC99,
+            fit(std::string(translate("Ara"))+"  Ctrl+F",searchSize,textRoom).c_str());
+    } else {
+        std::string shown=search_query;
+        while(!shown.empty() && text_width(frame,searchSize,shown.c_str())>textRoom-4) {
+            size_t cut=1;
+            while(cut<shown.size() && (static_cast<unsigned char>(shown[cut])&0xc0)==0x80) ++cut;
+            shown.erase(0,cut);
+        }
+        draw_text(frame,textX,boxY+(boxH-searchSize)/2-1,searchSize,shell,shown.c_str());
+        search_blink=std::fmod(search_blink+frame->delta_seconds,1.0f);
+        if(search_focused && search_blink<0.55f) {
+            const float caretX=textX+text_width(frame,searchSize,shown.c_str())+1;
+            frame->draw_rect(caretX,boxY+5,1.5f,boxH-10,shell);
+        }
+    }
+    draw_text(frame,titleX,horizon-titleSize/2,titleSize,shell,fit(title,titleSize,boxX-titleX-12).c_str());
     draw_text(frame,right-iw-32,horizon-8,15,lagoon,index);
     float y=top+header;
     for(size_t s=0;s<begin;++s) {
@@ -841,9 +962,15 @@ void configure_updates(const char* version,void (*request)()) {
     request_update=request;
 }
 
+void update_download(uint64_t received,uint64_t total) {
+    download_received=received;
+    download_total=total;
+}
+
 void show_update(const update_feed::Event& event,bool manual) {
     const std::string route="v"+event.from+" → v"+event.to;
     const std::string target=" · v"+event.to;
+    if(event.phase!="downloading") download_active=false;
     if(event.phase=="installed" && event.from!=event.to && event.to==installed_version) {
         update_pending=false;
         installed_transition=route;
@@ -853,7 +980,9 @@ void show_update(const update_feed::Event& event,bool manual) {
         notify(VICTORY_MENU_INFO,(std::string(translate("Yeni sürüm var"))+target).c_str());
     } else if(event.phase=="downloading") {
         update_pending=true;
-        notify(VICTORY_MENU_INFO,(std::string(translate("Güncelleme indiriliyor"))+target).c_str());
+        if(!download_active) { download_received=0; download_total=0; }
+        download_active=true;
+        download_label=std::string(translate("Güncelleme indiriliyor"))+target;
     } else if(event.phase=="downloaded") {
         update_pending=true;
         notify(VICTORY_MENU_GOOD,(std::string(translate("Güncelleme indirildi. Oyun kapanınca kurulacak"))+target).c_str());
@@ -894,7 +1023,11 @@ void frame(const victory_mod_frame* frame) {
     }
     const bool capturing=!capture_binding.empty();
     if(capturing) capture_key(frame);
-    const auto pressed=[&](ControlIndex key){return !capturing && key_combo_pressed(frame,preferences.key(key),false);};
+    // While the search box has focus, a control on a typing key (Q, E...) types instead.
+    const auto pressed=[&](ControlIndex key){
+        return !capturing && !(open && search_focused && types_text(base_key(preferences.key(key)))) &&
+            key_combo_pressed(frame,preferences.key(key),false);
+    };
     bool trace_selection=false;
     auto reset_interaction = [] {
         targets.clear(); horizontal={}; vertical={};
@@ -905,6 +1038,8 @@ void frame(const victory_mod_frame* frame) {
     auto close_panel = [&] {
         open=false;
         capture_binding.clear();
+        search_query.clear();
+        search_focused=false;
         reset_interaction();
     };
     if (pressed(Toggle) || (!capturing && frame->key_down(VK_CONTROL) && frame->key_pressed(VK_F5))) {
@@ -930,7 +1065,7 @@ void frame(const victory_mod_frame* frame) {
         }
     }
     faulted_owner = nullptr;
-    if(!capturing && (!open || !settings_visible())) {
+    if(!capturing && (!open || (!settings_visible() && !search_focused))) {
         std::vector<std::pair<void*,victory_menu_item>> triggered;
         for(const auto& item : items) {
             if(item.binding_id.empty() || !item.callbacks.on_activate) continue;
@@ -971,6 +1106,28 @@ void frame(const victory_mod_frame* frame) {
         return;
     }
 
+    bool search_changed=false;
+    if(!capturing && frame->key_down(VK_CONTROL) && frame->key_pressed('F')) {
+        search_focused=true;
+        search_blink=0.0f;
+    } else if(!capturing && search_focused) {
+        if(frame->key_pressed(VK_ESCAPE)) {
+            if(search_query.empty()) search_focused=false;
+            else { search_query.clear(); search_changed=true; }
+        } else if(frame->key_pressed(VK_BACK)) {
+            if(!search_query.empty()) {
+                size_t cut=search_query.size()-1;
+                while(cut && (static_cast<unsigned char>(search_query[cut])&0xc0)==0x80) --cut;
+                search_query.resize(cut);
+                search_changed=true;
+            }
+        } else if(const auto typed=typed_text(frame); !typed.empty() && search_query.size()+typed.size()<=48) {
+            search_query+=typed;
+            search_changed=true;
+        }
+        if(search_changed) search_blink=0.0f;
+    }
+
     faulted_owner = nullptr;
     const uint32_t seen = generation;
     static std::vector<Row> rows;
@@ -992,8 +1149,27 @@ void frame(const victory_mod_frame* frame) {
             const auto second=std::find_if(rows.begin()+1,rows.end(),strip);
             if(second!=rows.end()) std::rotate(rows.begin()+1,second,second+1);
         }
+        // A search keeps the tab strips on top and lists matching rows from every tab under them.
+        if(!search_query.empty()) {
+            const auto query=search_fold(search_query);
+            size_t strips=0;
+            while(strips<rows.size() && strip(rows[strips])) ++strips;
+            rows.resize(strips);
+            for(size_t i=0;i<items.size();++i) {
+                if(search_matches(items[i],query)) rows.push_back({i,{}});
+            }
+        }
     };
     collect_rows();
+    if(search_changed) {
+        size_t strips=0;
+        while(strips<rows.size() && items[rows[strips].item].callbacks.tab_count) ++strips;
+        selected=strips<rows.size() ? strips : 0;
+        list_first=0;
+        pending_scroll=0;
+        trace_selection=true;
+        host::trace("event=search results="+std::to_string(rows.size()-strips));
+    }
     if (wheel_steps && panel_bounds.w>0 && panel_bounds.contains(pointer_x,pointer_y))
         host::trace("event=scroll input=mouse direction="+std::string(wheel_steps>0 ? "up" : "down")+
             " ticks="+std::to_string(wheel_steps));
@@ -1006,6 +1182,7 @@ void frame(const victory_mod_frame* frame) {
         arguments.direction = category_step;
         host::trace(category_step>0 ? "event=category input=keyboard direction=right" : "event=category input=keyboard direction=left");
         trace_selection=true;
+        search_query.clear();
         call_mod(item.owner, call::adjust, &tabs, tabs.user, &arguments);
         selected = 0;
         list_first = 0;
@@ -1044,7 +1221,14 @@ void frame(const victory_mod_frame* frame) {
                     break;
                 }
                 if(pointer_close_only || h->kind==Hit::Close)break;
+                if(h->kind==Hit::Search) {
+                    step=0;
+                    search_focused=true;
+                    search_blink=0.0f;
+                    break;
+                }
                 if(h->kind==Hit::Drag) {
+                    search_focused=false;
                     step=0;
                     panel_position.grab_x=pointer_x-h->x;
                     panel_position.grab_y=pointer_y-h->y;
@@ -1056,7 +1240,7 @@ void frame(const victory_mod_frame* frame) {
                 if(row==rows.end())break;
                 step=0;
                 selected=static_cast<size_t>(row-rows.begin());
-                if(h->kind==Hit::Tab){adjust=h->argument-*items[h->item].callbacks.active_tab;list_first=0;}
+                if(h->kind==Hit::Tab){adjust=h->argument-*items[h->item].callbacks.active_tab;list_first=0;search_query.clear();}
                 else if(h->kind==Hit::Adjust)adjust=h->argument;
                 else activate=true;
                 break;

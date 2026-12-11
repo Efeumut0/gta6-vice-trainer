@@ -60,6 +60,14 @@ function Invoke-WebRequest {
     if ($name.EndsWith('.zip') -and $global:ViceTrainerUpdateTestState.noDownload) {
         throw 'The current version tried to download its ZIP'
     }
+    $statusPath = $global:ViceTrainerUpdateTestState.status
+    if ($name.EndsWith('.zip') -and $statusPath -and (Test-Path -LiteralPath "$statusPath.download")) {
+        $parts = ([IO.File]::ReadAllText("$statusPath.download")).Split('|')
+        if ($parts.Count -ne 2 -or $parts[0] -ne $OutFile -or $parts[1] -ne [string](Get-Item -LiteralPath (Join-Path $release $name)).Length) {
+            throw 'The download target does not name the ZIP and its size'
+        }
+        $global:ViceTrainerUpdateTestState.target = $true
+    }
     Copy-Item -LiteralPath (Join-Path $release $name) -Destination $OutFile
     if ($tamper -and $name -eq 'manifest.json') { Add-Content -LiteralPath $OutFile -Value ' ' }
 }
@@ -126,6 +134,8 @@ try {
     $global:ViceTrainerUpdateTestState.running = $true
     & $update -Mode Install -WaitForExit -HostProcessId 4242 -LarpMods $roots[2] -BackupRoot $backup -InstalledVersion '0.0.0' -StatusPath $status
     if (-not $global:ViceTrainerUpdateTestState.waited) { throw 'The updater did not wait for the game' }
+    if (-not $global:ViceTrainerUpdateTestState.target) { throw 'The download target was not recorded before the download' }
+    if (Test-Path -LiteralPath "$status.download") { throw 'The download target was left behind' }
     $events = (Get-Content -LiteralPath $status) -join ';'
     $version = $manifest.version
     if ($events -ne "downloading|0.0.0|$version;downloaded|0.0.0|$version;installed|0.0.0|$version") {

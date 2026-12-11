@@ -71,6 +71,8 @@ void menu::show_update(const update_feed::Event& event, bool manual) {
     notices.push_back({event, manual});
 }
 
+void menu::update_download(uint64_t, uint64_t) {}
+
 int main() {
     const auto root = std::filesystem::temp_directory_path() /
         (L"vice-update-runner-" + std::to_wstring(GetCurrentProcessId()));

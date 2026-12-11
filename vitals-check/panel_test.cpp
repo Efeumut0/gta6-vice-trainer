@@ -72,6 +72,27 @@ static void interactions() {
     if(menu::selected!=menu::list_first)std::exit(17);
     pressedKey='Q';tick();if(activeTab!=4 || menu::selected!=0)std::exit(19);
     menu::selected=2; pressedKey='E';tick();if(activeTab!=0 || menu::selected!=0)std::exit(20);
+    {
+        // Search: finds a row of another tab, ignores Turkish marks, Enter runs it, Esc clears then leaves.
+        static int warps=0;
+        victory_menu_item warp{}; warp.struct_size=sizeof(warp); warp.label="Işınlan";
+        warp.on_activate=[](void*){++warps;};
+        warp.visible=[](void*)->int{return activeTab==3;};
+        menu::api()->add_item(&warp);
+        tick();
+        hit(menu::Hit::Search,0,0);tick();
+        if(!menu::search_focused)std::exit(60);
+        menu::search_query="ISINLANx";
+        pressedKey=VK_BACK;tick();
+        if(menu::search_query!="ISINLAN" || menu::selected!=1)std::exit(61);
+        pressedKey=VK_RETURN;tick();
+        if(warps!=1 || activeTab!=0)std::exit(62);
+        pressedKey=VK_ESCAPE;tick();
+        if(!menu::search_query.empty() || !menu::search_focused)std::exit(63);
+        pressedKey=VK_ESCAPE;tick();
+        if(menu::search_focused)std::exit(64);
+        menu::selected=0;tick();
+    }
     hit(menu::Hit::Close,0,0);tick();if(menu::open)std::exit(18);
     pressedKey='E';tick();if(activeTab!=0)std::exit(21);
     pressedKey=VK_F5;tick();
@@ -212,7 +233,16 @@ static void preferences_interactions() {
     menu::open=false;
     menu::configure_updates("0.14.2",nullptr);
     if(update_feed::parse("installed|bad|0.14.2") || update_feed::parse("arbitrary|0.14.1|0.14.2")) std::exit(34);
+    const auto displayed=[](std::string_view fragment){
+        return std::ranges::any_of(update_text,[fragment](const auto& line){return line.find(fragment)!=line.npos;});
+    };
     menu::show_update(*update_feed::parse("downloading|0.14.1|0.14.2\r"),true);
+    menu::update_download(1048576,4194304);
+    capture_updates=true;
+    tick();
+    capture_updates=false;
+    if(!displayed("Downloading update · v0.14.2 · 25% (1.0 / 4.0 MB)")) std::exit(38);
+    update_text.clear();
     menu::show_update(*update_feed::parse("downloaded|0.14.1|0.14.2"),true);
     menu::show_update(*update_feed::parse("installed|0.14.0|0.14.1"),false);
     if(!menu::installed_transition.empty()) std::exit(35);
@@ -220,10 +250,7 @@ static void preferences_interactions() {
     capture_updates=true;
     tick();
     capture_updates=false;
-    const auto displayed=[](std::string_view fragment){
-        return std::ranges::any_of(update_text,[fragment](const auto& line){return line.find(fragment)!=line.npos;});
-    };
-    if(!displayed("Downloading update") || !displayed("Update downloaded") ||
+    if(displayed("Downloading update") || !displayed("Update downloaded") ||
        !displayed("Update installed · v0.14.1 → v0.14.2") || !displayed("Trainer menu  |  Installed v0.14.2") ||
        displayed("Trainer menu  |  v0.14.1 → v0.14.2"))
         std::exit(36);

@@ -482,3 +482,4 @@
 {"Hellfire oluşturuldu ancak Devil's Rope görünümü doğrulanamadı","Hellfire spawned but the Devil's Rope look could not be confirmed"},
 {"Ekipman","Equipment"},
 {"Işınlanma yapılamadı","Teleport failed."},
+{"Ara","Search"},
