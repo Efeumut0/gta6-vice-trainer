@@ -26,6 +26,9 @@ void tick() { SwitchToFiber(vitalsFiber); }
 
 uint8_t* gameBase() { return nullptr; }
 uint64_t nativeFailureCount() { return 0; }
+bool padSticksRaw(float sticks[4]) { for (int i = 0; i < 4; ++i) sticks[i] = 0.f; return false; }
+bool rawMouseTake(long& dx, long& dy) { dx = dy = 0; return false; }
+void larpMouseSettings(float& sensitivity, bool& invertY) { sensitivity = 1.f; invertY = false; }
 VH_API void logLine(const char*) {}
 VH_API void scriptWait(DWORD) { SwitchToFiber(mainFiber); }
 VH_API BOOL nativeExists(uint64_t id) { return id!=unavailableNative; }

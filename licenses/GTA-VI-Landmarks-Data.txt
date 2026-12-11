@@ -1,0 +1,10 @@
+GTA VI Landmarks Data
+by gtadb.org and contributors, https://map.gtadb.org
+Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+
+Used in vice-reference/src/discover_places.inc through Kerosene's data/locations.txt
+(https://github.com/ACDevkit/Kerosene, MIT, see Kerosene.txt).
+
+Changes: only the x and y positions are kept, duplicate positions are merged, and the
+places are reordered in 400 m bands. Positions are community-placed and approximate.

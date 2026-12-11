@@ -7,9 +7,11 @@
 #include "weapon_catalog_names.h"
 #include "weapon_classes.h"
 #include "extras_catalog.h"
+#include "places_catalog.h"
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -1510,6 +1512,182 @@ void VICTORY_MOD_CALL skyfall(void*) {
     if (game->player_position(&here) != VICTORY_GAME_OK || !valid_position(here)) {set_status(VICTORY_MENU_BAD,"Karakter hazır değil");return;}
     here.z += 100.f; move_to(here);
 }
+
+// ---------------------------------------------------------------------------
+// Places in the menu's search box: the map's shops and places under their own names, nearest first,
+// each with its role (gas station, gun shop...) and that role's icon. Choosing one teleports there,
+// in the vehicle when seated; PlayerVitals finds the ground once the place has loaded.
+// ---------------------------------------------------------------------------
+
+// Lower-case ASCII for matching: Turkish and other Latin letters lose their marks, apostrophes go,
+// other punctuation becomes a space.
+std::string fold_text(std::string_view utf8) {
+    std::string out;
+    for (size_t i = 0; i < utf8.size();) {
+        const auto lead = static_cast<unsigned char>(utf8[i]);
+        uint32_t code = lead;
+        size_t length = 1;
+        if (lead >= 0xF0) length = 4; else if (lead >= 0xE0) length = 3; else if (lead >= 0xC0) length = 2;
+        if (length > 1) {
+            code = lead & (0xFF >> (length + 1));
+            for (size_t k = 1; k < length && i + k < utf8.size(); ++k) code = code << 6 | (static_cast<unsigned char>(utf8[i + k]) & 0x3F);
+        }
+        i += length;
+        char c = ' ';
+        if (code < 0x80) {
+            if (std::isalnum(static_cast<int>(code))) c = static_cast<char>(std::tolower(static_cast<int>(code)));
+            else if (code == '\'') continue;
+        } else if (code == 0x2019) {
+            continue;
+        } else if (code == 0x130 || code == 0x131 || (code >= 0xCC && code <= 0xCF) || (code >= 0xEC && code <= 0xEF)) c = 'i';
+        else if (code == 0x15E || code == 0x15F) c = 's';
+        else if (code == 0x11E || code == 0x11F) c = 'g';
+        else if (code == 0xC7 || code == 0xE7) c = 'c';
+        else if ((code >= 0xC0 && code <= 0xC5) || (code >= 0xE0 && code <= 0xE5)) c = 'a';
+        else if ((code >= 0xC8 && code <= 0xCB) || (code >= 0xE8 && code <= 0xEB)) c = 'e';
+        else if ((code >= 0xD2 && code <= 0xD6) || (code >= 0xF2 && code <= 0xF6)) c = 'o';
+        else if ((code >= 0xD9 && code <= 0xDC) || (code >= 0xF9 && code <= 0xFC)) c = 'u';
+        else if (code == 0xD1 || code == 0xF1) c = 'n';
+        if (c == ' ' && (out.empty() || out.back() == ' ')) continue;
+        out.push_back(c);
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+// Whether token starts a word of text (anywhere in it for tokens of four letters or more); whole: the
+// token is the entire word.
+bool word_match(const std::string& text, const std::string& token, bool whole) {
+    for (size_t at = text.find(token); at != std::string::npos; at = text.find(token, at + 1)) {
+        const bool starts = at == 0 || text[at - 1] == ' ';
+        const size_t end = at + token.size();
+        const bool ends = end == text.size() || text[end] == ' ';
+        if (whole ? starts && ends : starts || token.size() >= 4) return true;
+    }
+    return false;
+}
+
+constexpr uint32_t place_count = static_cast<uint32_t>(std::size(places::list));
+std::vector<std::string> place_text; // folded name, district, role label and role words of each place
+
+void copy_text(char* out, size_t size, std::string_view text) {
+    size_t length = (std::min)(text.size(), size - 1);
+    while (length && length < text.size() && (static_cast<unsigned char>(text[length]) & 0xC0) == 0x80) --length;
+    std::memcpy(out, text.data(), length);
+    out[length] = '\0';
+}
+
+int VICTORY_MOD_CALL place_find(void*, const char* query, victory_search_entry* out, int capacity) {
+    if (!query || !out || capacity <= 0) return 0;
+    std::vector<std::string> tokens;
+    const std::string folded = fold_text(query);
+    for (size_t at = 0; at < folded.size();) {
+        const size_t end = (std::min)(folded.find(' ', at), folded.size());
+        if (end > at) tokens.push_back(folded.substr(at, end - at));
+        at = end + 1;
+    }
+    if (tokens.empty()) return 0;
+    if (place_text.empty()) {
+        place_text.reserve(place_count);
+        for (const auto& place : places::list) {
+            const auto& role = places::roles[place.role];
+            place_text.push_back(fold_text(std::string(place.name) + " " + place.district + " " + role.label + " " + role.words));
+        }
+    }
+    victory_vec3 here{};
+    const bool located = game->player_position(&here) == VICTORY_GAME_OK && valid_position(here);
+    struct Found { uint32_t index; int tier; float distance; };
+    std::vector<Found> found;
+    for (uint32_t i = 0; i < place_count; ++i) {
+        bool all = true, whole = true;
+        for (const auto& token : tokens) {
+            if (!word_match(place_text[i], token, false)) { all = false; break; }
+            whole = whole && word_match(place_text[i], token, true);
+        }
+        if (all) found.push_back({i, whole ? 0 : 1,
+            located ? std::hypot(places::list[i].x - here.x, places::list[i].y - here.y) : 0.0f});
+    }
+    const size_t count = (std::min)(found.size(), static_cast<size_t>(capacity));
+    std::partial_sort(found.begin(), found.begin() + static_cast<ptrdiff_t>(count), found.end(), [](const Found& a, const Found& b) {
+        return a.tier != b.tier ? a.tier < b.tier : a.distance != b.distance ? a.distance < b.distance : a.index < b.index;
+    });
+    for (size_t k = 0; k < count; ++k) {
+        const auto& place = places::list[found[k].index];
+        const auto& role = places::roles[place.role];
+        auto& entry = out[k];
+        entry = {};
+        entry.id = found[k].index;
+        copy_text(entry.label, sizeof(entry.label), place.name);
+        copy_text(entry.icon, sizeof(entry.icon), role.icon);
+        std::string detail;
+        if (k == 0 && located) detail = std::string(local_text("En yakın")) + " · ";
+        detail += std::string(local_text(role.label)) + " · " + place.district;
+        if (located) {
+            char distance[32];
+            const float metres = found[k].distance;
+            if (metres < 1000.0f) std::snprintf(distance, sizeof(distance), " · %.0f m", metres);
+            else std::snprintf(distance, sizeof(distance), " · %.1f km", metres / 1000.0f);
+            detail += distance;
+        }
+        copy_text(entry.detail, sizeof(entry.detail), detail);
+    }
+    return static_cast<int>(count);
+}
+
+constexpr uint32_t no_place = UINT32_MAX;
+uint32_t place_pending = no_place;
+float place_wait = 0.0f;
+
+void VICTORY_MOD_CALL place_pick(void*, uint32_t id) {
+    if (id >= place_count) return;
+    const auto& place = places::list[id];
+    if (spam_protection_on() && (place_pending != no_place || waypoint_confirm_remaining > 0.0f)) {
+        set_status(VICTORY_MENU_INFO, "Işınlanma sonrası yükleme için bekle");
+        return;
+    }
+    victory_vec3 here{};
+    if (game->player_position(&here) != VICTORY_GAME_OK || !valid_position(here)) {
+        set_status(VICTORY_MENU_BAD, "Karakter hazır değil");
+        return;
+    }
+    static auto teleport = vitals_export<int (*)(float, float)>("placeTeleport");
+    if (!teleport) {
+        set_status(VICTORY_MENU_BAD, "Yerlere ışınlanmak için PlayerVitals.dll gerekiyor");
+        return;
+    }
+    if (teleport(place.x, place.y) != 1) {
+        set_status(VICTORY_MENU_BAD, "Işınlanma yapılamadı");
+        return;
+    }
+    previous_spot = here;
+    previous_spot_valid = true;
+    place_pending = id;
+    place_wait = 30.0f;
+    set_status(VICTORY_MENU_INFO, player_seated() ? "%s konumuna araçla ışınlanılıyor" : "%s konumuna ışınlanılıyor", place.name);
+}
+
+void update_place_teleport(float delta) {
+    if (place_pending == no_place) return;
+    static auto result_of = vitals_export<int (*)()>("placeTeleportResult");
+    const int result = result_of ? result_of() : -6;
+    const char* name = places::list[place_pending].name;
+    if (result == 0) {
+        place_wait -= delta;
+        if (place_wait <= 0.0f) {
+            place_pending = no_place;
+            set_status(VICTORY_MENU_BAD, "Işınlanma tamamlanamadı. Oyun duraklatılmış olabilir");
+        }
+        return;
+    }
+    place_pending = no_place;
+    switch (result) {
+    case 1: set_status(VICTORY_MENU_GOOD, "%s konumuna ışınlandın", name); break;
+    case 2: set_status(VICTORY_MENU_GOOD, "%s konumuna ışınlandın. Zemin bulunamadı, yükseklik tahmini", name); break;
+    case -2: set_status(VICTORY_MENU_BAD, "Karakter hazır değil"); break;
+    case -7: set_status(VICTORY_MENU_BAD, "Yerler keşfedilirken ışınlanılamaz"); break;
+    default: set_status(VICTORY_MENU_BAD, "Işınlanma yapılamadı"); break;
+    }
+}
 void VICTORY_MOD_CALL extra_apply(void* u);
 void VICTORY_MOD_CALL extra_value(void* u,char* out,size_t n);
 struct ExtraRow { int id; int choice; };
@@ -1641,9 +1819,35 @@ void update_wanted_reset() {
         set_status(VICTORY_MENU_BAD,restored ? "Kovalamaca oyunda hâlâ sürüyor" : "Önceki aranma modu geri yüklenemedi");
     }
 }
+// Clearing the map fog cannot be undone (the save keeps it), so it runs on a second press within 4 seconds.
+// A running place tour is cancelled the same way, on its own row.
+constexpr ULONGLONG reveal_confirm_ms = 4000;
+ULONGLONG reveal_confirm_until = 0, discover_cancel_until = 0;
+bool discover_running() { return extra_control(1, extras::DiscoverPlaces) > 0; }
 void VICTORY_MOD_CALL extra_apply(void* u) {
     auto& state=*static_cast<ExtraRow*>(u);
     if(state.id==extras::Stars && wanted_reset.target>=0) { set_status(VICTORY_MENU_INFO,"Önceki işlem sürüyor"); return; }
+    if (state.id == extras::RevealMap) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= reveal_confirm_until) {
+            reveal_confirm_until = now + reveal_confirm_ms;
+            set_status(VICTORY_MENU_INFO, "Sisi kaldırmak geri alınamaz. Onaylamak için 4 saniye içinde tekrar bas");
+            return;
+        }
+        reveal_confirm_until = 0;
+    }
+    if (state.id == extras::DiscoverPlaces && discover_running()) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= discover_cancel_until) {
+            discover_cancel_until = now + reveal_confirm_ms;
+            set_status(VICTORY_MENU_INFO, "Keşfi iptal etmek için 4 saniye içinde tekrar bas");
+            return;
+        }
+        discover_cancel_until = 0;
+        if (submit_extra(state.id, 0) == 1) set_status(VICTORY_MENU_INFO, "Keşif iptal ediliyor");
+        else set_status(VICTORY_MENU_BAD, "Keşif iptal edilemedi");
+        return;
+    }
     const auto& spec=extras::features[state.id];
     int option=spec.toggle ? !extra_control(1,state.id) : state.choice;
     if (state.id == extras::Launch) {
@@ -1701,6 +1905,8 @@ void VICTORY_MOD_CALL extra_apply(void* u) {
             "Hikâye karakterinin ve oyuncu modülünün hazır olmasını bekle");
         return;
     }
+    if (state.id == extras::RevealMap) { set_status(VICTORY_MENU_INFO, "Harita sisi kaldırılıyor. Birkaç saniye sürebilir"); return; }
+    if (state.id == extras::DiscoverPlaces) { set_status(VICTORY_MENU_INFO, "Yerler keşfediliyor. Bitince başladığın yere döneceksin"); return; }
     const bool show_choice=spec.count && !spec.toggle;
     set_status(VICTORY_MENU_INFO,"%s için istek gönderildi%s%s", spec.label, show_choice ? " - " : "", show_choice ? spec.choices[option] : "");
 }
@@ -1719,6 +1925,11 @@ void VICTORY_MOD_CALL extra_value(void* u,char* out,size_t n) {
         if (name) local_format(out,n,"%s",name);
         else if (mode==1 && model) local_format(out,n,"Araç %08X",model);
         else local_format(out,n,"%s",mode==2 ? "Hedef yok" : "Otomatik");
+        return;
+    }
+    if (state.id==extras::DiscoverPlaces) {
+        const int done=extra_control(1,state.id);
+        if (done>0) local_format(out,n,"%d / %d",done,extras::discover_place_count);
         return;
     }
     if(spec.count)local_format(out,n,spec.toggle ? "%s" : "< %s >",spec.choices[spec.toggle ? !!extra_control(1,state.id) : state.choice]);
@@ -1775,6 +1986,9 @@ void update_extra_result() {
     if(result==extras::FreecamTeleport+1){set_status(VICTORY_MENU_GOOD,"Free cam konumuna ışınlandın");return;}
     if(result==extras::Relationship+1){set_status(VICTORY_MENU_GOOD,"İlişki puanı değişti");return;}
     if(result==extras::CriminalRecord+1){set_status(VICTORY_MENU_GOOD,"Suç sicili seviyesi değişti");return;}
+    if(result==extras::DiscoverPlaces+1){set_status(VICTORY_MENU_GOOD,"Tüm yerler gezildi, başladığın yere döndün");return;}
+    if(action==extras::DiscoverPlaces && result==extras::cancelled){set_status(VICTORY_MENU_INFO,"Keşif iptal edildi, başladığın yere döndün");return;}
+    if(result==extras::RevealMap+1){set_status(VICTORY_MENU_GOOD,"Harita sisinin tamamı kaldırıldı");return;}
     if(result>0 && result<=extras::Count){set_status(VICTORY_MENU_INFO,"%s: komut işlendi",extras::features[result-1].label);return;}
     if (action==extras::RemoveTracker && result==-10) {
         set_status(VICTORY_MENU_INFO,"Araçta takip cihazı bulunamadı");
@@ -1831,6 +2045,7 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
         item.value = entry.value;
         item.describe = entry.describe;
         item.visible = main_visible;
+        item.section = page_names[extras::Home];
         item.user = const_cast<row*>(&entry);
         item.binding_id=home_binding_ids[&entry-rows];
         menu->add_item(&item);
@@ -1849,6 +2064,7 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
         item.value = entry.value;
         item.describe = entry.describe;
         item.visible = category_visible;
+        item.section = page_names[home_row_pages[index]];
         item.user = &category_rows[index];
         menu->add_item(&item);
         if (index==14) { // after the stash row: weapons by class
@@ -1856,14 +2072,14 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
             cls.label="Silah sınıfı";
             cls.description="Verilecek silah listesini sınıfa göre filtreler.";
             cls.on_adjust=weapon_class_adjust; cls.value=weapon_class_value; cls.visible=player_page_visible;
-            cls.binding_id="action.weapon_class";
+            cls.binding_id="action.weapon_class"; cls.section=page_names[extras::Player];
             menu->add_item(&cls);
             victory_menu_item give{}; give.struct_size=sizeof(give);
             give.label="Silah ver";
             give.description="Seçili sınıftaki silahı verir. Shift ile listede onar onar ilerlersin.";
             give.on_activate=class_weapon_activate; give.on_adjust=class_weapon_adjust; give.value=class_weapon_value;
             give.visible=player_page_visible;
-            give.binding_id="action.give_class_weapon";
+            give.binding_id="action.give_class_weapon"; give.section=page_names[extras::Player];
             menu->add_item(&give);
         }
     }
@@ -1880,6 +2096,7 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
         if (spec.page == extras::Home) continue;
         victory_menu_item item{};item.struct_size=sizeof(item);
         item.label=spec.label;item.description=spec.description;item.user=&state;
+        item.section=page_names[spec.page];
         item.visible=extra_visible;item.on_activate=extra_apply;item.on_adjust=(!spec.toggle && spec.count>1) ? extra_adjust : nullptr;item.value=extra_value;
         const auto binding="action.extra."+std::to_string(i);
         item.binding_id=binding.c_str();
@@ -1893,6 +2110,7 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
             cat_item.value = spawn_category_value;
             cat_item.visible = spawn_category_visible;
             cat_item.binding_id = "action.vehicle_spawn_category";
+            cat_item.section = page_names[extras::Vehicle];
             menu->add_item(&cat_item);
 
             victory_menu_item spawn_item{}; spawn_item.struct_size = sizeof(spawn_item);
@@ -1904,6 +2122,7 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
             spawn_item.describe = spawn_describe;
             spawn_item.visible = spawn_visible;
             spawn_item.binding_id = "action.spawn_vehicle";
+            spawn_item.section = page_names[extras::Vehicle];
             menu->add_item(&spawn_item);
 
             victory_menu_item enter_item{}; enter_item.struct_size = sizeof(enter_item);
@@ -1913,10 +2132,20 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
             enter_item.value = spawn_enter_value;
             enter_item.visible = spawn_enter_visible;
             enter_item.binding_id = "action.vehicle_spawn_enter";
+            enter_item.section = page_names[extras::Vehicle];
             menu->add_item(&enter_item);
         }
     }
     if(settings_available) menu->add_settings(&current_page,extras::Settings);
+    if (menu->struct_size >= offsetof(victory_menu_api, add_search_source) + sizeof(menu->add_search_source) &&
+        menu->add_search_source) {
+        victory_search_source source{};
+        source.struct_size = sizeof(source);
+        source.title = "Yerler";
+        source.find = place_find;
+        source.activate = place_pick;
+        menu->add_search_source(&source);
+    }
     char line[96];
     local_format(line, sizeof(line), "GTA 6 Vice Trainer %s yüklendi. F5 ile aç veya kapat", mod_version);
     host->log(VICTORY_MOD_LOG_INFO, line);
@@ -1951,6 +2180,7 @@ void VICTORY_MOD_CALL on_frame(const victory_mod_frame* frame) {
     update_wanted_reset();
     update_weapon_give(delta);
     update_waypoint_teleport(delta);
+    update_place_teleport(delta);
     update_supply(delta);
     update_spawn();
     if (!world_hour_read) { // start the Set time row at the game's own hour

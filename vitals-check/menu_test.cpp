@@ -142,7 +142,7 @@ int wmain(int argc,wchar_t** argv){
     catalogName="Shotgun";
     auto& cat=find("Kategori");
     // Movement, Vehicle, Player and World also list their home rows; Player adds the weapon class rows.
-    for(int count:{13,19,25,13}){
+    for(int count:{13,19,25,15}){
         cat.on_activate(cat.user);
         int shown=0;for(const auto& r:rows)if(r.visible && r.visible(r.user))++shown;
         require(shown==count);

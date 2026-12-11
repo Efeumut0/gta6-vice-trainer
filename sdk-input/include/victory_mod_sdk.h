@@ -44,6 +44,10 @@ typedef struct victory_mod_frame {
 
     /* Filled rectangle, color 0xRRGGBBAA. Added append-only; check struct_size before use. */
     void(VICTORY_MOD_CALL* draw_rect)(float x, float y, float width, float height, uint32_t color);
+
+    /* Line through count points (x, y pairs), color 0xRRGGBBAA; closed joins the last point to the
+     * first. Added append-only; check struct_size before use. */
+    void(VICTORY_MOD_CALL* draw_polyline)(const float* xy, uint32_t count, uint32_t color, float thickness, int closed);
 } victory_mod_frame;
 
 /* ---------------------------------------------------------------------------
@@ -251,7 +255,29 @@ typedef struct victory_menu_item {
     const int* active_tab;
     /* Stable shortcut id, copied when the row is added. Null keeps it unbindable. */
     const char* binding_id;
+    /* Optional: the page the row is on ("Oyuncu"), shown beside it in search results. */
+    const char* section;
 } victory_menu_item;
+
+/* One answer of a search source. */
+typedef struct victory_search_entry {
+    char label[96];   /* shown as is */
+    char detail[96];  /* smaller, on the right */
+    char icon[24];    /* a menu icon name ("gas", "cart"); empty draws none */
+    uint32_t id;      /* handed back to activate */
+} victory_search_entry;
+
+/* Adds answers under their own heading below the matching menu rows while the menu's search box holds
+ * a query. Both callbacks run during the frame, like on_frame. */
+typedef struct victory_search_source {
+    uint32_t struct_size;
+    const char* title; /* the heading, translated by the menu */
+    void* user;
+    /* Writes at most capacity answers for a UTF-8 query, best first, and returns how many. */
+    int(VICTORY_MOD_CALL* find)(void* user, const char* utf8_query, victory_search_entry* out, int capacity);
+    /* The answer was chosen; the menu clears the search box. */
+    void(VICTORY_MOD_CALL* activate)(void* user, uint32_t id);
+} victory_search_source;
 
 typedef struct victory_menu_api {
     uint32_t struct_size;
@@ -272,6 +298,8 @@ typedef struct victory_menu_api {
     /* A number from the General settings: "noclip_speed" and "freecam_speed" (metres per second).
      * Returns 0 for an id it does not know. */
     int(VICTORY_MOD_CALL* setting_number)(const char* id);
+    /* Adds a search source; call it from on_load. The title is copied. Returns 0 when refused. */
+    int(VICTORY_MOD_CALL* add_search_source)(const victory_search_source* source);
 } victory_menu_api;
 
 typedef struct victory_mod_host_api {

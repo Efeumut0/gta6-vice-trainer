@@ -1,5 +1,6 @@
 #include "menu.cpp"
 #include "../cheat-source/src/extras_catalog.h"
+#include "../cheat-source/src/places_catalog.h"
 #include <fstream>
 namespace host {
 void enter_mod(void*){} void leave_mod(){} void fault_mod(void*) noexcept {}
@@ -24,6 +25,18 @@ void draw(float x,float y,float size,uint32_t c,const char* t){
 void rect(float x,float y,float w,float h,uint32_t c){
     RECT r{LONG(floor(x)),LONG(floor(y)),LONG(ceil(x+w)),LONG(ceil(y+h))};auto brush=CreateSolidBrush(color(c));FillRect(dc,&r,brush);DeleteObject(brush);
 }
+void poly(const float* xy,uint32_t count,uint32_t c,float thickness,int closed){
+    LOGBRUSH brush{BS_SOLID,color(c),0};
+    auto pen=ExtCreatePen(PS_GEOMETRIC|PS_SOLID|PS_ENDCAP_ROUND|PS_JOIN_ROUND,DWORD(std::max(1L,std::lround(thickness))),&brush,0,nullptr);
+    auto old=SelectObject(dc,pen);std::vector<POINT> points;
+    for(uint32_t i=0;i<count;++i)points.push_back({LONG(std::lround(xy[i*2])),LONG(std::lround(xy[i*2+1]))});
+    if(closed)points.push_back(points.front());
+    Polyline(dc,points.data(),int(points.size()));SelectObject(dc,old);DeleteObject(pen);
+}
+void save(const char* path,const BITMAPINFO& image,void* bits,int width,int height){
+    GdiFlush();BITMAPFILEHEADER header{};header.bfType=0x4d42;header.bfOffBits=sizeof(header)+sizeof(BITMAPINFOHEADER);header.bfSize=header.bfOffBits+width*height*4;
+    std::ofstream out(path,std::ios::binary);out.write((char*)&header,sizeof(header));out.write((char*)&image.bmiHeader,sizeof(BITMAPINFOHEADER));out.write((char*)bits,width*height*4);
+}
 int main(){
     constexpr int width=880,height=610;
     BITMAPINFO image{};image.bmiHeader={sizeof(BITMAPINFOHEADER),width,-height,1,32,BI_RGB};
@@ -34,6 +47,35 @@ int main(){
     row("Kategori","< Hareket >");for(const auto& e:extras::features)if(e.page==extras::Movement)row(e.label,e.count?e.choices[1]:"");
     victory_mod_frame frame{};frame.width=width;frame.height=height;frame.draw_text=draw;frame.draw_rect=rect;frame.measure_text=measure;
     menu::selected=1;menu::draw_panel(&frame,rows,{"Nakit $240     Banka $1,500","Konum  134.0, 218.5, 12.0"},extras::features[0].description);
-    GdiFlush();BITMAPFILEHEADER header{};header.bfType=0x4d42;header.bfOffBits=sizeof(header)+sizeof(BITMAPINFOHEADER);header.bfSize=header.bfOffBits+width*height*4;
-    std::ofstream out("work/menu-preview.bmp",std::ios::binary);out.write((char*)&header,sizeof(header));out.write((char*)&image.bmiHeader,sizeof(BITMAPINFOHEADER));out.write((char*)bits,width*height*4);
+    save("work/menu-preview.bmp",image,bits,width,height);
+    // The search list: a feature with its page, then places with their role icons.
+    rect(0,0,width,height,0x273644ff);
+    frame.struct_size=sizeof(frame);frame.draw_polyline=poly;
+    menu::items[1].section="Hareket";
+    menu::search_query="market";
+    menu::search_sources.push_back({nullptr,"Yerler",{}});
+    menu::suggestions.push_back({menu::Suggestion::Feature,1,0,{}});
+    int shown=0;
+    for(const auto& place:places::list){
+        const auto& role=places::roles[place.role];
+        if(std::string_view(role.icon)!="cart" || shown==6) continue;
+        menu::Suggestion answer{menu::Suggestion::Answer,0,0,{}};
+        std::snprintf(answer.entry.label,sizeof(answer.entry.label),"%s",place.name);
+        std::snprintf(answer.entry.detail,sizeof(answer.entry.detail),"%s%s · %s · %d m",shown ? "" : "En yakın · ",role.label,place.district,180+shown*230);
+        std::snprintf(answer.entry.icon,sizeof(answer.entry.icon),"%s",role.icon);
+        menu::suggestions.push_back(answer);++shown;
+    }
+    menu::suggestion_selected=1;
+    menu::selected=1;menu::draw_panel(&frame,rows,{"Nakit $240     Banka $1,500","Konum  134.0, 218.5, 12.0"},extras::features[0].description);
+    save("work/menu-search-preview.bmp",image,bits,width,height);
+    // Every icon, as the list draws them.
+    rect(0,0,width,height,0x101E2Aff);
+    int k=0;
+    for(const auto& icon:menu::icon_paths){
+        const float x=20+float(k%10)*86, y=20+float(k/10)*86;
+        menu::draw_icon(&frame,icon.name,x+22,y+4,40,0x78D5CCFF);
+        menu::draw_icon(&frame,icon.name,x+4,y+50,20,0x78D5CCFF);
+        draw(x+28,y+52,13,0xFFF1DAFF,icon.name);++k;
+    }
+    save("work/menu-icons-preview.bmp",image,bits,width,height);
 }

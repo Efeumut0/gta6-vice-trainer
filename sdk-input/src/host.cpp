@@ -611,6 +611,19 @@ void VICTORY_MOD_CALL frame_draw_rect(float x, float y, float width, float heigh
     ImGui::GetForegroundDrawList()->AddRectFilled(ImVec2(x, y), ImVec2(x + width, y + height), imgui_color);
 }
 
+void VICTORY_MOD_CALL frame_draw_polyline(const float* xy, uint32_t count, uint32_t color, float thickness, int closed) {
+    if (!xy || count < 2 || count > 4096 || !ImGui::GetCurrentContext() || !(thickness > 0.0f)) {
+        return;
+    }
+    const ImU32 imgui_color = IM_COL32(
+        (color >> 24) & 0xff,
+        (color >> 16) & 0xff,
+        (color >> 8) & 0xff,
+        color & 0xff);
+    ImGui::GetForegroundDrawList()->AddPolyline(reinterpret_cast<const ImVec2*>(xy), static_cast<int>(count), imgui_color,
+        closed ? ImDrawFlags_Closed : ImDrawFlags_None, thickness);
+}
+
 void VICTORY_MOD_CALL frame_measure_text(float size, const char* text, float* width, float* height) {
     if (width) {
         *width = 0.0f;
@@ -844,6 +857,7 @@ public:
             frame_key_down,
             frame_key_pressed,
             frame_draw_rect,
+            frame_draw_polyline,
         };
         POINT cursor{};
         RECT client{};
@@ -1135,6 +1149,7 @@ bool install_render_hooks() {
 
 struct ExternalCommand {
     bool text = false;
+    bool line = false; // points hold x, y pairs; width is the thickness, height 1 when closed
     float x = 0.0f;
     float y = 0.0f;
     float width = 0.0f;
@@ -1142,6 +1157,7 @@ struct ExternalCommand {
     float size = 0.0f;
     uint32_t color = 0;
     std::wstring string;
+    std::vector<POINT> points;
 };
 
 constexpr COLORREF external_key = RGB(0, 0, 1); // drawn as nothing
@@ -1203,6 +1219,24 @@ void VICTORY_MOD_CALL external_draw_rect(float x, float y, float width, float he
     command.width = width;
     command.height = height;
     command.color = color;
+    external_commands.push_back(std::move(command));
+}
+
+void VICTORY_MOD_CALL external_draw_polyline(const float* xy, uint32_t count, uint32_t color, float thickness, int closed) {
+    if (!xy || count < 2 || count > 4096 || !(thickness > 0.0f)) {
+        return;
+    }
+    ExternalCommand command;
+    command.line = true;
+    command.width = thickness;
+    command.height = closed ? 1.0f : 0.0f;
+    command.color = color;
+    command.points.reserve(count + 1);
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!std::isfinite(xy[i * 2]) || !std::isfinite(xy[i * 2 + 1])) return;
+        command.points.push_back({static_cast<LONG>(std::lround(xy[i * 2])), static_cast<LONG>(std::lround(xy[i * 2 + 1]))});
+    }
+    if (closed) command.points.push_back(command.points.front());
     external_commands.push_back(std::move(command));
 }
 
@@ -1341,7 +1375,16 @@ RECT external_bounds(const ExternalSurface& surface) {
         RECT box{};
         box.left = static_cast<LONG>(std::floor(command.x));
         box.top = static_cast<LONG>(std::floor(command.y));
-        if (command.text) {
+        if (command.line) {
+            const LONG pad = static_cast<LONG>(std::ceil(command.width)) + 1;
+            box = {LONG_MAX, LONG_MAX, LONG_MIN, LONG_MIN};
+            for (const POINT& point : command.points) {
+                box.left = std::min(box.left, point.x - pad);
+                box.top = std::min(box.top, point.y - pad);
+                box.right = std::max(box.right, point.x + pad);
+                box.bottom = std::max(box.bottom, point.y + pad);
+            }
+        } else if (command.text) {
             const SIZE extent = external_text_size(command.size, command.string);
             box.right = box.left + extent.cx + 2;
             box.bottom = box.top + extent.cy + 2;
@@ -1374,6 +1417,8 @@ uint64_t external_hash() {
         mix(&command.x, sizeof(float) * 5);
         mix(&command.color, sizeof(command.color));
         mix(command.string.data(), command.string.size() * sizeof(wchar_t));
+        mix(&command.line, sizeof(command.line));
+        mix(command.points.data(), command.points.size() * sizeof(POINT));
     }
     return hash;
 }
@@ -1390,6 +1435,22 @@ void external_render(const ExternalSurface& surface, const RECT& bounds) {
         const uint32_t green = (command.color >> 16) & 0xff;
         const uint32_t blue = (command.color >> 8) & 0xff;
         const uint32_t alpha = command.color & 0xff;
+        if (command.line) {
+            if (alpha < 24) {
+                continue;
+            }
+            LOGBRUSH brush{BS_SOLID, RGB(red, green, blue), 0};
+            HPEN pen = ExtCreatePen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND | PS_JOIN_ROUND,
+                static_cast<DWORD>(std::max(1L, std::lround(command.width))), &brush, 0, nullptr);
+            if (!pen) {
+                continue;
+            }
+            HGDIOBJ old = SelectObject(external_dc, pen);
+            Polyline(external_dc, command.points.data(), static_cast<int>(command.points.size()));
+            SelectObject(external_dc, old);
+            DeleteObject(pen);
+            continue;
+        }
         if (command.text) {
             if (alpha < 24) {
                 continue;
@@ -1468,6 +1529,8 @@ void run_external_window() {
     bool was_active = false;
     bool primary_was_down = false;
     bool polled_press = false;
+    POINT last_cursor{};
+    bool have_last_cursor = false;
 
     while (!stopping) {
         MSG message{};
@@ -1541,6 +1604,14 @@ void run_external_window() {
         if (!active || changed_title || !focus_window || foreground!=focus_window) focus_key_presses.fill(0);
         POINT cursor = click_screen;
         const bool have_cursor = window_click || GetCursorPos(&cursor)!=FALSE;
+        // A click outside the overlay goes to the game, which can pull the cursor to the middle of
+        // the screen before this poll sees the press. The middle is where the panel sits, so the
+        // click landed on a row instead of closing the menu. A press found by polling counts where
+        // the cursor was at the last poll, before the game moved it.
+        const POINT polled_cursor = cursor;
+        if (passthrough_click && !window_click && have_last_cursor) cursor = last_cursor;
+        have_last_cursor = !window_click && have_cursor;
+        if (have_last_cursor) last_cursor = polled_cursor;
         const int ticks = active && !changed_title ? overlay_wheel/WHEEL_DELTA : 0;
         overlay_wheel%=WHEEL_DELTA;
         if (!active || changed_title) overlay_wheel = 0;
@@ -1560,6 +1631,7 @@ void run_external_window() {
             frame_key_down,
             frame_key_pressed,
             external_draw_rect,
+            external_draw_polyline,
         };
         {
             std::scoped_lock lock(overlay_mutex); // nothing else takes it in this mode; run_frame expects it

@@ -1,5 +1,6 @@
 #define VICEHOOK_BUILDING
 #include "../vice-reference/sdk/inc/natives.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -41,6 +42,20 @@ bool missNextRay=false, currentRayMisses=false;
 bool ignoreWrites=false;
 uint64_t speedBits=0;
 Vector3 vehicleVelocity{};
+uint64_t fogReveals=0, fogUpdates=0, fogWrongMap=0;
+float fogMaxX=-1e9f, fogMaxY=-1e9f;
+int gameTimer=0, placeMoves=0, frozenNow=0;
+bool timerStopped=false;
+int camRendering=1, camExistsAnswer=1, renderOn=0, camsMade=0;
+float controlLook=0.f, camYaw=0.f;
+long mouseDX=0, mouseDY=0;
+float padSticks[4]{};
+bool padConnected=false;
+bool rawMouseTake(long& dx,long& dy){dx=mouseDX;dy=mouseDY;mouseDX=mouseDY=0;return dx||dy;}
+bool padSticksRaw(float sticks[4]){std::memcpy(sticks,padSticks,sizeof(padSticks));return padConnected;}
+void larpMouseSettings(float& sensitivity,bool& invertY){sensitivity=1.f;invertY=false;}
+int groundState=-1; // -1: the default answer, 0: no ground yet, 1: ground at groundZ
+float groundZ=0.f;
 VH_API void nativeInit(uint64_t id){currentId=id;n=0;}
 VH_API void nativePush64(uint64_t v){args[n++]=v;}
 VH_API BOOL nativeExists(uint64_t id){return id!=badId;}
@@ -50,6 +65,14 @@ VH_API uint64_t* nativeCall(){
     cells[0]=entityAvailable?1:0;cells[1]=0;
     if(currentId==badId)++failures;
     switch(currentId){
+    case 0xA99134918CCB7BFDull: {
+        ++fogReveals;
+        if (args[2]!=0x36548962u) ++fogWrongMap;
+        Vector3 at;std::memcpy(&at,args,sizeof(at));
+        fogMaxX=(std::max)(fogMaxX,at.x);fogMaxY=(std::max)(fogMaxY,at.y);
+        break;
+    }
+    case 0x0815AC2C9CD55EF4ull: ++fogUpdates; if (args[1]!=0x36548962u) ++fogWrongMap; break;
     case 0xE5D157829F6B52FEull: cells[0]=entityAvailable ? occupied.a : 0; break;
     case 0x13D4BE90ACAD1FDAull: case 0x7A22D9359FD97A42ull: cells[0]=0; break;
     case 0xC22B06F181160A27ull:
@@ -118,7 +141,25 @@ VH_API uint64_t* nativeCall(){
     case 0x4F1ED7B7E7660CD7ull:{
         Vector3 v;std::memcpy(&v,xyz,sizeof(v));v.y+=5;std::memcpy(cells,&v,sizeof(v));break;
     }
+    case 0x582C0998B0981713ull: if(!timerStopped)++gameTimer; cells[0]=uint64_t(gameTimer); break;
+    case 0x294E68AB82610485ull: frozenNow=int(args[2]); break;
+    case 0x3AC92C60BBEA0759ull: cells[0]=uint64_t(camRendering); break; // IS_CAM_RENDERING
+    case 0x89B028FBEAC52BA8ull: cells[0]=uint64_t(camExistsAnswer); break; // DOES_CAM_EXIST
+    case 0x1B6BD1B0CCD7EE98ull: if(args[0]) ++renderOn; break; // RENDER_SCRIPT_CAMS
+    case 0x15B993B9A8320786ull: ++camsMade; cells[0]=uint64_t(camsMade); break; // CREATE_CAMERA
+    case 0xED7FFEF28849EDACull: cells[0]=0; break; // IS_LOOK_INVERTED
+    case 0xACD84A9C13C36472ull: // GET_CONTROL_NORMAL: look as set (a script blocking it reads 0), no move
+        std::memcpy(cells,&controlLook,sizeof(float));
+        if(args[1]!=0xA987235Fu && args[1]!=0xD2047988u) cells[0]=0;
+        break;
+    case 0xA7D6A859FDAD2D4Aull: {Vector3 r{0.f,0.f,camYaw,0.f};std::memcpy(cells,&r,sizeof(r));break;} // GET_GAMEPLAY_CAM_ROT
+    case 0x9CE61954D5D63565ull: // GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD: the height goes to the next to last argument
+        if(groundState>=0) cells[0]=uint64_t(groundState);
+        if(groundState==1) std::memcpy(reinterpret_cast<void*>(args[n-2]),&groundZ,sizeof(groundZ));
+        break;
+    case 0x6F9A64F38E2B40A7ull: case 0xAD6886E212DF34E0ull: cells[0]=0; break; // no loading screen or switch
     case 0xF9F5FD94F97BC258ull: case 0x53E25C7ADC65CCAEull:
+        if(currentId==0x53E25C7ADC65CCAEull)++placeMoves;
         if(!ignoreWrites)std::memcpy(xyz,args+2,sizeof(xyz));break;
     case 0x6D738559B1B46693ull: if(!ignoreWrites)stars=0;break;
     case 0x88C97E5E37D82C5Full: if(!ignoreWrites)stars=args[2];break;
@@ -160,8 +201,15 @@ int read_tracker(Entity vehicle,uint32_t& part,uint32_t& handle) {
 }
 }
 static ULONGLONG testMillis=10000;
+// The free camera reads input only while one of the game's windows is in front: a window of this process.
+static HWND testWindow(){
+    static HWND window=CreateWindowExW(0,L"STATIC",L"",0,0,0,0,0,HWND_MESSAGE,nullptr,nullptr,nullptr);
+    return window;
+}
 #define GetTickCount64() testMillis
+#define GetForegroundWindow() testWindow()
 #include "../vice-reference/src/extras.inc"
+#undef GetForegroundWindow
 #undef GetTickCount64
 #include "../vice-reference/src/restore_stamina.inc"
 int checks;
@@ -176,7 +224,7 @@ int main(){
         int total=(std::max)(features[id].count,1);
         for(int opt=0;opt<total;++opt){
             if (id==SelectVehicleTarget || id==Nearest || id==Relationship || id==CriminalRecord ||
-                id==Freecam || id==FreecamTeleport) continue;
+                id==Freecam || id==FreecamTeleport || id==RevealMap || id==DiscoverPlaces) continue;
             entityAvailable=id!=Launch;
             check(extraControl(0,id,opt)==1,id,opt);
             check(extraControl(0,id,opt)==0,id,opt);
@@ -397,6 +445,44 @@ int main(){
     check(extraControl(submit_action,Freecam,1)==1,Freecam,1);
     extension::tick(player);extension::tick(player);
     check(extraControl(tagged_results,0,0)==(Freecam+1)*256+128+Freecam+1 && extension::freecam.cam!=0,Freecam,1);
+    {
+        // A script holding the camera (a wardrobe, a cutscene): the look control reads 0 and the gameplay
+        // camera stays inside its limits, but the mouse's own motion still turns the free camera.
+        using extension::freecam;
+        controlLook=0.f;
+        testMillis+=16;extension::tick(player);
+        float yaw=freecam.yaw;
+        mouseDX=100;testMillis+=16;extension::tick(player);
+        check(std::fabs(freecam.yaw-(yaw-0.22f))<1e-4f && freecam.rawMouse,Freecam,2);
+        mouseDY=-50;yaw=freecam.yaw;const float pitch=freecam.pitch;testMillis+=16;extension::tick(player);
+        check(freecam.yaw==yaw && std::fabs(freecam.pitch-(pitch+0.11f))<1e-4f,Freecam,3);
+        // Once the mouse is seen, the gameplay camera turning (LARP still steers it) is not counted again.
+        camYaw=1.f;yaw=freecam.yaw;testMillis+=200;extension::tick(player);
+        check(freecam.yaw==yaw,Freecam,4);
+        // Just after the mouse moved, the look control (LARP's stick from that same mouse) is not added.
+        mouseDX=10;testMillis+=16;extension::tick(player);
+        yaw=freecam.yaw;controlLook=1.f;testMillis+=16;extension::tick(player);
+        check(freecam.yaw==yaw,Freecam,5);
+        // Later it is: a pad the game reads but XInput does not.
+        testMillis+=200;yaw=freecam.yaw;extension::tick(player);
+        check(std::fabs(freecam.yaw-(yaw-1.5707964f*0.2f))<1e-4f,Freecam,6);
+        // An Xbox pad's right stick turns it even when the look control is blocked, in place of the control.
+        controlLook=0.f;padConnected=true;padSticks[2]=0.5f;
+        yaw=freecam.yaw;testMillis+=100;extension::tick(player);
+        check(std::fabs(freecam.yaw-(yaw-1.5707964f*0.1f*0.5f))<1e-4f,Freecam,7);
+        padConnected=false;padSticks[2]=0.f;
+        // Another camera takes the screen: the free camera takes it back, no more than every 250 ms.
+        camRendering=0;int before=renderOn;testMillis+=300;extension::tick(player);
+        check(renderOn==before+1,Freecam,8);
+        testMillis+=16;extension::tick(player);
+        check(renderOn==before+1,Freecam,9);
+        camRendering=1;
+        // A cleanup destroys every script camera: a new one takes its place.
+        camExistsAnswer=0;before=camsMade;const int oldCam=freecam.cam;testMillis+=16;extension::tick(player);
+        camExistsAnswer=1;
+        check(camsMade==before+1 && freecam.cam!=oldCam && freecam.cam!=0 && extension::activeOptions[Freecam]==1,Freecam,10);
+        camYaw=0.f;
+    }
     check(extraControl(submit_action,FreecamTeleport,0)==1,FreecamTeleport,1);
     extension::tick(player);
     check(extraControl(tagged_results,0,0)==(FreecamTeleport+1)*256+128+FreecamTeleport+1,FreecamTeleport,1);
@@ -405,5 +491,60 @@ int main(){
     check(extraControl(tagged_results,0,0)==(Freecam+1)*256+128+Freecam+1 && extension::freecam.cam==0,Freecam,0);
     check(extraControl(set_speed,0,40)==1 && extension::noclipSpeed==40 && extraControl(set_speed,1,0)==0,Noclip,0);
     ready=false;check(!extraControl(0,Clock,0),Clock,0);
+    // Reveal map: every 25 m point of the bounds with the one fog map, then a single update.
+    ready=true;
+    check(extraControl(submit_action,RevealMap,0)==1,RevealMap,0);
+    int revealResult=0;
+    for (int frame=0; frame<100000 && !revealResult; ++frame) {
+        extension::tick(player);
+        revealResult=extraControl(2,0,0);
+    }
+    check(revealResult==RevealMap+1,RevealMap,revealResult);
+    check(fogReveals==733ull*573ull && fogUpdates==1 && !fogWrongMap,RevealMap,1);
+    check(fogMaxX==3800.f && fogMaxY==9600.f,RevealMap,2);
+    // Discover places: two running frames a place, standing still while the game timer does, a second
+    // press cancels, and the player goes back to the start either way.
+    auto tourResult=[&](int frames){
+        for (int frame=0; frame<frames; ++frame) {
+            extension::tick(player);
+            if (const int r=extraControl(2,0,0)) return r;
+        }
+        return 0;
+    };
+    const Vector3 home{12.f,34.f,5.f,0.f};
+    std::memcpy(xyz,&home,sizeof(home));
+    check(extraControl(submit_action,DiscoverPlaces,0)==1 && !tourResult(7),DiscoverPlaces,0);
+    check(extraControl(1,DiscoverPlaces,0)==3 && frozenNow==1,DiscoverPlaces,extraControl(1,DiscoverPlaces,0));
+    timerStopped=true;
+    const int movesBefore=placeMoves;
+    check(!tourResult(20) && placeMoves==movesBefore && extraControl(1,DiscoverPlaces,0)==3,DiscoverPlaces,1);
+    timerStopped=false;
+    check(extraControl(submit_action,DiscoverPlaces,0)==1,DiscoverPlaces,2);
+    check(tourResult(3)==cancelled && frozenNow==0 && extraControl(1,DiscoverPlaces,0)==0,DiscoverPlaces,3);
+    Vector3 back;std::memcpy(&back,xyz,sizeof(back));
+    check(back.x==home.x && back.y==home.y && back.z==home.z,DiscoverPlaces,4);
+    placeMoves=0;
+    check(extraControl(submit_action,DiscoverPlaces,0)==1,DiscoverPlaces,5);
+    const int tour=tourResult(4*discover_place_count);
+    std::memcpy(&back,xyz,sizeof(back));
+    check(tour==DiscoverPlaces+1 && placeMoves==discover_place_count+1 && frozenNow==0,DiscoverPlaces,tour);
+    check(back.x==home.x && back.y==home.y && back.z==home.z,DiscoverPlaces,6);
+    // Place teleport: held frozen above the place until its ground shows, then set just above that
+    // ground; with no ground by the end of the wait, left at the held height.
+    groundState=0;
+    check(placeTeleport(100.f,200.f)==1,DiscoverPlaces,7);
+    for(int frame=0;frame<10;++frame) extension::tick(player);
+    Vector3 held;std::memcpy(&held,xyz,sizeof(held));
+    check(placeTeleportResult()==0 && frozenNow==1 && held.x==100.f && held.y==200.f,DiscoverPlaces,8);
+    groundState=1; groundZ=2.f; // under the first probe, which starts 4 m above the floor
+    extension::tick(player);
+    std::memcpy(&held,xyz,sizeof(held));
+    check(placeTeleportResult()==1 && frozenNow==0 && held.z>2.5f && held.z<3.1f,DiscoverPlaces,9);
+    groundState=0;
+    check(placeTeleport(-50.f,60.f)==1,DiscoverPlaces,10);
+    for(int frame=0;frame<300;++frame) extension::tick(player);
+    std::memcpy(&held,xyz,sizeof(held));
+    check(placeTeleportResult()==2 && frozenNow==0 && held.x==-50.f && held.y==60.f,DiscoverPlaces,11);
+    groundState=-1;
     std::printf("%d action and state checks passed\n",checks);
 }

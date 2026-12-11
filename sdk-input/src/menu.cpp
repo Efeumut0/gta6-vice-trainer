@@ -26,6 +26,7 @@ struct Item {
     std::string label;
     std::string description;
     std::string binding_id;
+    std::string section; // the row's page, shown beside it in search results
     victory_menu_item callbacks{};
 };
 
@@ -48,6 +49,28 @@ std::vector<Notice> notices;
 std::string search_query;
 bool search_focused = false;
 float search_blink = 0.0f;
+// Mods' own search answers (the trainer's places), listed under the matching rows.
+struct SearchSource {
+    void* owner = nullptr;
+    std::string title;
+    victory_search_source callbacks{};
+};
+std::vector<SearchSource> search_sources;
+// What the open search list shows: matching rows first, then each source's answers.
+struct Suggestion {
+    enum Kind { Feature, Answer } kind = Feature;
+    size_t item = 0;   // Feature: the row in items
+    size_t source = 0; // Answer: the source in search_sources
+    victory_search_entry entry{};
+};
+std::vector<Suggestion> suggestions;
+size_t suggestion_selected = 0;
+size_t suggestion_first = 0;
+int suggestion_scroll = 0;
+float suggestion_refresh = 0.0f;
+uint32_t suggestion_generation = 0;
+constexpr size_t feature_limit = 12;
+constexpr int answer_limit = 40;
 // While an update downloads, a progress bar and its line sit above the notices.
 bool download_active = false;
 std::string download_label;
@@ -75,7 +98,7 @@ Repeat horizontal, vertical;
 struct Hit {
     float x, y, w, h;
     size_t item;
-    enum Kind { Activate, Adjust, Tab, Close, Drag, Search } kind;
+    enum Kind { Activate, Adjust, Tab, Close, Drag, Search, Suggest, Dropdown } kind;
     int argument;
     bool contains(float px, float py) const {
         return px >= x && py >= y && px < x+w && py < y+h;
@@ -97,7 +120,7 @@ struct PanelBounds {
     bool contains(float px, float py) const {
         return px >= x && py >= y && px < x+w && py < y+h;
     }
-} panel_bounds;
+} panel_bounds, dropdown_bounds;
 bool game_loaded=false;
 
 using namespace menu_preferences;
@@ -138,6 +161,166 @@ std::wstring search_fold(std::string_view utf8) {
         }
     }
     return wide;
+}
+
+// The menu's icons: SVG path data on a 24 x 24 grid, flattened once into lines.
+struct IconPath { const char* name; const char* path; };
+constexpr IconPath icon_paths[] = {
+#include "menu_icons.inc"
+};
+struct Icon {
+    std::string_view name;
+    std::vector<std::vector<float>> lines; // x, y pairs
+};
+void add_arc(std::vector<float>& line, float x1, float y1, float rx, float ry, float angle, bool large, bool sweep, float x2, float y2) {
+    constexpr float pi = 3.14159265f;
+    if (rx == 0.0f || ry == 0.0f) { line.insert(line.end(), {x2, y2}); return; }
+    rx = std::fabs(rx); ry = std::fabs(ry);
+    const float phi = angle * pi / 180.0f, c = std::cos(phi), s = std::sin(phi);
+    const float dx = (x1 - x2) / 2, dy = (y1 - y2) / 2;
+    const float x1p = c * dx + s * dy, y1p = -s * dx + c * dy;
+    const float lambda = x1p * x1p / (rx * rx) + y1p * y1p / (ry * ry);
+    if (lambda > 1.0f) { rx *= std::sqrt(lambda); ry *= std::sqrt(lambda); }
+    const float num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
+    const float den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
+    float co = den != 0.0f ? std::sqrt((std::max)(0.0f, num / den)) : 0.0f;
+    if (large == sweep) co = -co;
+    const float cxp = co * rx * y1p / ry, cyp = -co * ry * x1p / rx;
+    const float cx = c * cxp - s * cyp + (x1 + x2) / 2, cy = s * cxp + c * cyp + (y1 + y2) / 2;
+    const float a1 = std::atan2((y1p - cyp) / ry, (x1p - cxp) / rx);
+    float da = std::atan2((-y1p - cyp) / ry, (-x1p - cxp) / rx) - a1;
+    if (sweep && da < 0) da += 2 * pi;
+    if (!sweep && da > 0) da -= 2 * pi;
+    const int steps = (std::max)(2, static_cast<int>(std::fabs(da) / (pi / 12)) + 1);
+    for (int k = 1; k <= steps; ++k) {
+        const float a = a1 + da * k / steps;
+        line.push_back(cx + rx * std::cos(a) * c - ry * std::sin(a) * s);
+        line.push_back(cy + rx * std::cos(a) * s + ry * std::sin(a) * c);
+    }
+}
+// Commands M L H V C S Q A Z, upper (absolute) and lower case (relative).
+std::vector<std::vector<float>> flatten_path(std::string_view d) {
+    std::vector<std::vector<float>> lines;
+    std::vector<float> line;
+    size_t i = 0;
+    char command = 0;
+    float x = 0, y = 0, sx = 0, sy = 0, cx2 = 0, cy2 = 0;
+    bool smooth = false;
+    const auto skip = [&] { while (i < d.size() && (d[i] == ' ' || d[i] == ',')) ++i; };
+    const auto number_next = [&] {
+        skip();
+        return i < d.size() && (std::isdigit(static_cast<unsigned char>(d[i])) || d[i] == '-' || d[i] == '+' || d[i] == '.');
+    };
+    const auto number = [&] {
+        skip();
+        const size_t start = i;
+        if (i < d.size() && (d[i] == '-' || d[i] == '+')) ++i;
+        bool dot = false;
+        while (i < d.size() && (std::isdigit(static_cast<unsigned char>(d[i])) || (d[i] == '.' && !dot))) dot |= d[i++] == '.';
+        return std::strtof(std::string(d.substr(start, i - start)).c_str(), nullptr);
+    };
+    const auto flush = [&] { if (line.size() >= 4) lines.push_back(line); line.clear(); };
+    const auto to = [&](float px, float py) {
+        if (line.empty()) line.insert(line.end(), {x, y});
+        line.insert(line.end(), {px, py});
+        x = px; y = py;
+    };
+    while (true) {
+        skip();
+        if (i >= d.size()) break;
+        if (std::isalpha(static_cast<unsigned char>(d[i]))) command = d[i++];
+        else if (!command) break;
+        const bool relative = std::islower(static_cast<unsigned char>(command)) != 0;
+        const char kind = static_cast<char>(std::toupper(static_cast<unsigned char>(command)));
+        const float ox = relative ? x : 0.0f, oy = relative ? y : 0.0f;
+        if (kind == 'Z') {
+            if (!line.empty()) to(sx, sy);
+            flush();
+            x = sx; y = sy; smooth = false;
+            continue;
+        }
+        if (!number_next()) break;
+        switch (kind) {
+        case 'M': {
+            const float nx = number() + ox, ny = number() + oy;
+            flush();
+            x = sx = nx; y = sy = ny;
+            command = relative ? 'l' : 'L';
+            smooth = false;
+            break;
+        }
+        case 'L': { const float nx = number() + ox, ny = number() + oy; to(nx, ny); smooth = false; break; }
+        case 'H': to(number() + ox, y); smooth = false; break;
+        case 'V': to(x, number() + oy); smooth = false; break;
+        case 'C': case 'S': {
+            float x1 = smooth ? 2 * x - cx2 : x, y1 = smooth ? 2 * y - cy2 : y;
+            if (kind == 'C') { x1 = number() + ox; y1 = number() + oy; }
+            const float x2 = number() + ox, y2 = number() + oy, ex = number() + ox, ey = number() + oy;
+            const float x0 = x, y0 = y;
+            for (int k = 1; k <= 8; ++k) {
+                const float t = k / 8.0f, u = 1 - t;
+                to(u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * ex,
+                   u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * ey);
+            }
+            cx2 = x2; cy2 = y2; smooth = true;
+            break;
+        }
+        case 'Q': {
+            const float x1 = number() + ox, y1 = number() + oy, ex = number() + ox, ey = number() + oy;
+            const float x0 = x, y0 = y;
+            for (int k = 1; k <= 8; ++k) {
+                const float t = k / 8.0f, u = 1 - t;
+                to(u * u * x0 + 2 * u * t * x1 + t * t * ex, u * u * y0 + 2 * u * t * y1 + t * t * ey);
+            }
+            smooth = false;
+            break;
+        }
+        case 'A': {
+            const float rx = number(), ry = number(), angle = number();
+            const bool large = number() != 0.0f, sweep = number() != 0.0f;
+            const float ex = number() + ox, ey = number() + oy;
+            if (line.empty()) line.insert(line.end(), {x, y});
+            add_arc(line, x, y, rx, ry, angle, large, sweep, ex, ey);
+            x = ex; y = ey; smooth = false;
+            break;
+        }
+        default:
+            flush();
+            return lines;
+        }
+    }
+    flush();
+    return lines;
+}
+const Icon* find_icon(std::string_view name) {
+    static const std::vector<Icon> icons = [] {
+        std::vector<Icon> list;
+        for (const auto& icon : icon_paths) list.push_back({icon.name, flatten_path(icon.path)});
+        return list;
+    }();
+    const auto it = std::ranges::find(icons, name, &Icon::name);
+    return it == icons.end() ? nullptr : &*it;
+}
+bool can_draw_lines(const victory_mod_frame* frame) {
+    return frame->struct_size >= offsetof(victory_mod_frame, draw_polyline) + sizeof(frame->draw_polyline) &&
+        frame->draw_polyline;
+}
+// Draws an icon in a size x size square; false when there is no such icon or the host cannot draw lines.
+bool draw_icon(const victory_mod_frame* frame, std::string_view name, float x, float y, float size, uint32_t color) {
+    const Icon* icon = find_icon(name);
+    if (!icon || !can_draw_lines(frame)) return false;
+    const float scale = size / 24.0f;
+    const float thickness = (std::max)(1.25f, 1.75f * scale);
+    std::vector<float> points;
+    for (const auto& line : icon->lines) {
+        points.resize(line.size());
+        for (size_t k = 0; k < line.size(); k += 2) {
+            points[k] = x + line[k] * scale;
+            points[k + 1] = y + line[k + 1] * scale;
+        }
+        frame->draw_polyline(points.data(), static_cast<uint32_t>(points.size() / 2), color, thickness, 0);
+    }
+    return true;
 }
 
 // Keys that type a character: letters, digits, space and the punctuation keys.
@@ -255,7 +438,7 @@ float text_width(const victory_mod_frame* frame, float size, const char* text) {
 }
 
 // Calls into a mod. A fault drops everything that mod added instead of being hit again.
-enum class call { activate, adjust, value, describe, visible, info };
+enum class call { activate, adjust, value, describe, visible, info, find, pick };
 
 struct call_arguments {
     int direction = 0;
@@ -266,6 +449,12 @@ struct call_arguments {
     const char* text = nullptr; // result of describe
     int visible = 1;            // result of visible
     void(VICTORY_MOD_CALL* info)(void*, char*, size_t) = nullptr;
+    const victory_search_source* source = nullptr; // find and pick
+    const char* query = nullptr;
+    victory_search_entry* entries = nullptr;
+    int capacity = 0;
+    int found = 0;
+    uint32_t id = 0;
 };
 
 bool guarded_call(call kind, const victory_menu_item* callbacks, void* user, call_arguments* arguments) {
@@ -288,6 +477,12 @@ bool guarded_call(call kind, const victory_menu_item* callbacks, void* user, cal
             break;
         case call::info:
             arguments->info(user, arguments->out, arguments->size);
+            break;
+        case call::find:
+            arguments->found = arguments->source->find(user, arguments->query, arguments->entries, arguments->capacity);
+            break;
+        case call::pick:
+            arguments->source->activate(user, arguments->id);
             break;
         }
         return true;
@@ -493,10 +688,10 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     draw_text(frame,right-15,horizon-10,18,shell,"×");
     const float iw=text_width(frame,15,index);
     const float titleX=center+8*unit, titleSize=spacious ? 32.f : 21.f;
-    // Search box between the title and the counter, in the header's own colors.
+    // Search box from right after the title to the counter, in the header's own colors.
     const float boxRight=right-iw-44, boxH=spacious ? 30.f : 22.f, searchSize=spacious ? 15.f : 13.f;
-    const float boxW=std::clamp(boxRight-titleX-text_width(frame,titleSize,title)-24.f,96.f,spacious ? 200.f : 140.f);
-    const float boxX=boxRight-boxW, boxY=std::floor(horizon-boxH/2);
+    const float boxX=std::floor((std::min)(titleX+text_width(frame,titleSize,title)+18.f,boxRight-(spacious ? 110.f : 96.f)));
+    const float boxW=boxRight-boxX, boxY=std::floor(horizon-boxH/2);
     targets.push_back({boxX,boxY,boxW,boxH,0,Hit::Search,0});
     const bool boxHot=search_focused || Hit{boxX,boxY,boxW,boxH,0,Hit::Search,0}.contains(pointer_x,pointer_y);
     frame->draw_rect(boxX,boxY,boxW,boxH,with_opacity(boxHot ? 0x0E2029FF : 0x112630FF,opacity));
@@ -514,7 +709,7 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     const float textX=lx+lens+9, textRoom=boxX+boxW-8-textX;
     if(search_query.empty() && !search_focused) {
         draw_text(frame,textX,boxY+(boxH-searchSize)/2-1,searchSize,0x78D5CC99,
-            fit(std::string(translate("Ara"))+"  Ctrl+F",searchSize,textRoom).c_str());
+            fit(std::string(translate("Özellik veya yer ara"))+"  Ctrl+F",searchSize,textRoom).c_str());
     } else {
         std::string shown=search_query;
         while(!shown.empty() && text_width(frame,searchSize,shown.c_str())>textRoom-4) {
@@ -624,6 +819,103 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
             shortcut(Left)+"/"+shortcut(Right)+" "+translate("Ayarla")+"   "+shortcut(Activate)+" "+translate("Uygula");
         draw_text(frame,x,top+panel_h-20,14,0xA7B0C0FF,fit(keys,14,room).c_str());
     }
+    dropdown_bounds={};
+    if(search_query.empty()) return;
+    // The search list hangs under the box, over the rows: matching rows with their page on the right,
+    // then each source's answers with an icon, the name and a detail line.
+    const float ddX=std::floor((std::max)(left+pad,(std::min)(boxX,right-(spacious ? 420.f : 300.f))));
+    const float ddW=right-ddX, ddTop=boxY+boxH+4;
+    const float ddLimit=top+panel_h-8-ddTop;
+    const float headH=spacious ? 28.f : 22.f, featureH=spacious ? 34.f : 26.f, answerH=spacious ? 48.f : 36.f;
+    const auto group_start=[&](size_t k) {
+        return k==0 || suggestions[k].kind!=suggestions[k-1].kind ||
+            (suggestions[k].kind==Suggestion::Answer && suggestions[k].source!=suggestions[k-1].source);
+    };
+    const auto entry_height=[&](size_t k) {
+        return (group_start(k) ? headH : 0.f)+(suggestions[k].kind==Suggestion::Feature ? featureH : answerH);
+    };
+    const size_t n=suggestions.size();
+    const auto last_visible=[&](size_t from) {
+        float used=8.f;
+        size_t k=from;
+        while(k<n && used+entry_height(k)<=ddLimit) used+=entry_height(k++);
+        return k>from ? k-1 : from;
+    };
+    if(n) {
+        suggestion_selected=(std::min)(suggestion_selected,n-1);
+        size_t last_first=n-1;
+        for(float used=8.f;last_first>0 && used+entry_height(last_first)+entry_height(last_first-1)<=ddLimit;--last_first) used+=entry_height(last_first);
+        if(suggestion_scroll) {
+            const ptrdiff_t moved=static_cast<ptrdiff_t>(suggestion_first)+suggestion_scroll;
+            suggestion_first=static_cast<size_t>(std::clamp<ptrdiff_t>(moved,0,static_cast<ptrdiff_t>(last_first)));
+            suggestion_selected=std::clamp(suggestion_selected,suggestion_first,last_visible(suggestion_first));
+        } else {
+            if(suggestion_selected<suggestion_first) suggestion_first=suggestion_selected;
+            while(suggestion_first<suggestion_selected && last_visible(suggestion_first)<suggestion_selected) ++suggestion_first;
+        }
+        suggestion_first=(std::min)(suggestion_first,last_first);
+    }
+    suggestion_scroll=0;
+    const size_t shown_last=n ? last_visible(suggestion_first) : 0;
+    float ddH=8.f;
+    if(n) for(size_t k=suggestion_first;k<=shown_last;++k) ddH+=entry_height(k);
+    else ddH+=featureH;
+    ddH=(std::min)(ddH,(std::max)(featureH,ddLimit));
+    dropdown_bounds={ddX,ddTop,ddW,ddH};
+    targets.push_back({ddX,ddTop,ddW,ddH,0,Hit::Dropdown,0});
+    frame->draw_rect(ddX-1,ddTop-1,ddW+2,ddH+2,with_opacity(0x2B5560FF,(std::max)(opacity,90)));
+    frame->draw_rect(ddX,ddTop,ddW,ddH,with_opacity(0x0D1B24FF,(std::max)(opacity,94)));
+    const float ix=ddX+12, iright=ddX+ddW-12;
+    float yy=ddTop+4;
+    if(!n) {
+        draw_text(frame,ix,yy+(featureH-15)/2,15,0x8FC9C4FF,translate("Sonuç yok"));
+        return;
+    }
+    const float tagSize=spacious ? 13.f : 11.f, labelSize=spacious ? 17.f : 14.f, detailSize=spacious ? 13.f : 11.f;
+    for(size_t k=suggestion_first;k<=shown_last;++k) {
+        const auto& sug=suggestions[k];
+        if(group_start(k)) {
+            const char* heading=sug.kind==Suggestion::Feature ? translate("Özellikler") :
+                translate(search_sources[sug.source].title.c_str());
+            if(k) frame->draw_rect(ddX+8,yy+2,ddW-16,1,0x2B556099);
+            draw_text(frame,ix,yy+(headH-tagSize)/2,tagSize,0xFFAB88FF,heading);
+            yy+=headH;
+        }
+        const float rh=sug.kind==Suggestion::Feature ? featureH : answerH;
+        const Hit hit{ddX+2,yy,ddW-4,rh,k,Hit::Suggest,0};
+        targets.push_back(hit);
+        const bool mark=k==suggestion_selected;
+        if(mark) {
+            frame->draw_rect(ddX+2,yy,ddW-4,rh-2,0x234953FF);
+            frame->draw_rect(ddX+2,yy,3,rh-2,coral);
+        } else if(hit.contains(pointer_x,pointer_y)) frame->draw_rect(ddX+2,yy,ddW-4,rh-2,0x172E39FF);
+        if(sug.kind==Suggestion::Feature) {
+            const Item& item=items[sug.item];
+            const std::string tag=item.section.empty() ? std::string{} : translate(item.section.c_str());
+            const float tw=tag.empty() ? 0.f : text_width(frame,tagSize,tag.c_str())+12.f;
+            if(!tag.empty()) {
+                const float th=tagSize+6.f, ty=yy+(rh-2-th)/2;
+                frame->draw_rect(iright-tw,ty,tw,th,mark ? 0x2E6470FF : 0x1C3A46FF);
+                draw_text(frame,iright-tw+6.f,ty+2.f,tagSize,mark ? 0xF5D7A8FF : 0x8FC9C4FF,tag.c_str());
+            }
+            draw_text(frame,ix+4,yy+(rh-2-labelSize)/2-1,labelSize,mark ? shell : 0xDCE8EBFF,
+                fit(translate(item.label.c_str()),labelSize,iright-tw-14-ix).c_str());
+        } else {
+            const float iconSize=spacious ? 24.f : 18.f, box=iconSize+10.f;
+            const float bx=ix+2, by=yy+(rh-2-box)/2;
+            frame->draw_rect(bx,by,box,box,mark ? 0x2E6470FF : 0x16303BFF);
+            draw_icon(frame,sug.entry.icon,bx+5,by+5,iconSize,mark ? coral : lagoon);
+            const float tx=bx+box+10, troom=iright-tx;
+            const float gap=(rh-2-labelSize-detailSize-3)/2;
+            draw_text(frame,tx,yy+gap-1,labelSize,mark ? shell : 0xDCE8EBFF,fit(sug.entry.label,labelSize,troom).c_str());
+            draw_text(frame,tx,yy+gap+labelSize+2,detailSize,mark ? 0xF5D7A8FF : 0x8FC9C4FF,fit(sug.entry.detail,detailSize,troom).c_str());
+        }
+        yy+=rh;
+    }
+    if(suggestion_first>0 || shown_last+1<n) {
+        const float track=ddH-8, thumb=(std::max)(12.f,track*(shown_last+1-suggestion_first)/n);
+        frame->draw_rect(ddX+ddW-3,ddTop+4+(track-thumb)*suggestion_first/(std::max<size_t>)(1,n-(shown_last+1-suggestion_first)),2,thumb,lagoon);
+    }
 }
 
 int VICTORY_MOD_CALL api_add_item(const victory_menu_item* item) {
@@ -638,12 +930,29 @@ int VICTORY_MOD_CALL api_add_item(const victory_menu_item* item) {
     std::memcpy(&added.callbacks, item, (std::min)(static_cast<size_t>(item->struct_size), sizeof(added.callbacks)));
     added.description = added.callbacks.description ? added.callbacks.description : "";
     added.binding_id = added.callbacks.binding_id ? added.callbacks.binding_id : "";
+    added.section = added.callbacks.section ? added.callbacks.section : "";
+    added.callbacks.section = nullptr;
     added.callbacks.label = nullptr; // the copies above are the ones used
     added.callbacks.description = nullptr;
     added.callbacks.binding_id = nullptr;
     added.owner_name = current_name;
     items.push_back(std::move(added));
     recount_owners();
+    ++generation;
+    return 1;
+}
+
+int VICTORY_MOD_CALL api_add_search_source(const victory_search_source* source) {
+    constexpr size_t required = offsetof(victory_search_source, activate) + sizeof(source->activate);
+    if (!source || source->struct_size < required || !source->find || !source->activate || !current_owner) {
+        return 0;
+    }
+    SearchSource added;
+    added.owner = current_owner;
+    added.title = source->title ? source->title : "";
+    std::memcpy(&added.callbacks, source, (std::min)(static_cast<size_t>(source->struct_size), sizeof(added.callbacks)));
+    added.callbacks.title = nullptr;
+    search_sources.push_back(std::move(added));
     ++generation;
     return 1;
 }
@@ -824,6 +1133,7 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
         victory_menu_item item{};
         item.struct_size=sizeof(item);
         item.label=label; item.description=description; item.user=&row;
+        item.section=settings_sections[section];
         item.visible=setting_visible; item.on_activate=setting_activate;
         if(row.id!="reset" && row.id!="update") item.value=setting_value;
         if(row.id=="language" || row.id=="opacity" || row.id=="close_on_outside" || row.id=="version_display" || row.id=="spam_protection" ||
@@ -914,6 +1224,7 @@ const victory_menu_api menu_api = {
     api_add_settings,
     api_spam_protection_enabled,
     api_setting_number,
+    api_add_search_source,
 };
 
 } // namespace
@@ -939,6 +1250,8 @@ void remove_owner(void* owner) {
     std::erase_if(setting_rows,[owner](const SettingRow& row){return row.owner==owner;});
     capture_binding.clear();
     std::erase_if(infos, [owner](const Info& info) { return info.owner == owner; });
+    std::erase_if(search_sources, [owner](const SearchSource& source) { return source.owner == owner; });
+    suggestions.clear();
     if (items.empty()) {
         open = false;
     }
@@ -1149,26 +1462,169 @@ void frame(const victory_mod_frame* frame) {
             const auto second=std::find_if(rows.begin()+1,rows.end(),strip);
             if(second!=rows.end()) std::rotate(rows.begin()+1,second,second+1);
         }
-        // A search keeps the tab strips on top and lists matching rows from every tab under them.
-        if(!search_query.empty()) {
-            const auto query=search_fold(search_query);
-            size_t strips=0;
-            while(strips<rows.size() && strip(rows[strips])) ++strips;
-            rows.resize(strips);
-            for(size_t i=0;i<items.size();++i) {
-                if(search_matches(items[i],query)) rows.push_back({i,{}});
+    };
+    collect_rows();
+
+    // The search list. Rows that are one feature shown on two pages (the home page and its own
+    // category) are listed once, as the last one added: the category's.
+    const auto build_suggestions=[&] {
+        suggestions.clear();
+        suggestion_generation=generation;
+        suggestion_refresh=1.0f;
+        if(search_query.empty()) return;
+        const auto query=search_fold(search_query);
+        for(size_t i=0;i<items.size();++i) {
+            if(!search_matches(items[i],query)) continue;
+            const auto& c=items[i].callbacks;
+            const auto same=std::ranges::find_if(suggestions,[&](const Suggestion& other) {
+                const Item& o=items[other.item];
+                return o.owner==items[i].owner && o.label==items[i].label && o.callbacks.on_activate==c.on_activate &&
+                    o.callbacks.on_adjust==c.on_adjust && o.callbacks.value==c.value;
+            });
+            if(same!=suggestions.end()) same->item=i;
+            else if(suggestions.size()<feature_limit) suggestions.push_back({Suggestion::Feature,i,0,{}});
+        }
+        static std::vector<victory_search_entry> found(answer_limit);
+        for(size_t source=0;source<search_sources.size() && !faulted_owner;++source) {
+            const auto& entry=search_sources[source];
+            call_arguments arguments;
+            arguments.source=&entry.callbacks;
+            arguments.query=search_query.c_str();
+            arguments.entries=found.data();
+            arguments.capacity=answer_limit;
+            if(!call_mod(entry.owner,call::find,nullptr,entry.callbacks.user,&arguments)) break;
+            const int count=std::clamp(arguments.found,0,answer_limit);
+            for(int k=0;k<count;++k) {
+                auto answer=found[static_cast<size_t>(k)];
+                answer.label[sizeof(answer.label)-1]=answer.detail[sizeof(answer.detail)-1]=answer.icon[sizeof(answer.icon)-1]='\0';
+                suggestions.push_back({Suggestion::Answer,0,source,answer});
             }
         }
     };
-    collect_rows();
     if(search_changed) {
-        size_t strips=0;
-        while(strips<rows.size() && items[rows[strips].item].callbacks.tab_count) ++strips;
-        selected=strips<rows.size() ? strips : 0;
-        list_first=0;
-        pending_scroll=0;
+        build_suggestions();
+        suggestion_selected=suggestion_first=0;
+        suggestion_scroll=0;
+        host::trace("event=search results="+std::to_string(suggestions.size()));
+    } else if(!search_query.empty() && suggestion_generation!=generation) {
+        build_suggestions();
+    }
+    // Takes the menu to the page that shows a row and selects it there.
+    const auto reveal=[&](size_t target) {
+        void* const owner=items[target].owner;
+        const std::string section=items[target].section;
+        const victory_menu_item callbacks=items[target].callbacks;
+        const auto healthy=[&] { return !faulted_owner && generation==seen; };
+        const auto shown=[&] {
+            if(!items[target].callbacks.visible) return true;
+            call_arguments arguments;
+            call_mod(items[target].owner,call::visible,&items[target].callbacks,items[target].callbacks.user,&arguments);
+            return arguments.visible!=0;
+        };
+        const auto set_tab=[&](size_t strip,int tab) {
+            const victory_menu_item c=items[strip].callbacks;
+            if(*c.active_tab==tab) return;
+            call_arguments arguments;
+            arguments.direction=tab-*c.active_tab;
+            call_mod(items[strip].owner,call::adjust,&c,c.user,&arguments);
+        };
+        std::vector<size_t> strips;
+        for(size_t i=0;i<items.size();++i) {
+            const auto& c=items[i].callbacks;
+            if(items[i].owner==owner && c.tab_count && c.tab_names && c.active_tab && c.on_adjust) strips.push_back(i);
+        }
+        // A settings row: the page strip goes to the settings page and the section strip to its section.
+        if(callbacks.visible==setting_visible && callbacks.user) {
+            const auto& row=*static_cast<const SettingRow*>(callbacks.user);
+            for(size_t strip : strips) if(healthy() && items[strip].callbacks.active_tab==row.current_page) set_tab(strip,row.settings_page);
+            if(row.section>=0) settings_section=row.section;
+            capture_binding.clear();
+        }
+        // The tab named like the row's page.
+        if(healthy() && !shown() && !section.empty()) {
+            for(size_t strip : strips) {
+                const auto& c=items[strip].callbacks;
+                for(uint32_t t=0;t<c.tab_count && healthy();++t)
+                    if(c.tab_names[t] && section==c.tab_names[t]) { set_tab(strip,static_cast<int>(t)); break; }
+            }
+        }
+        // Otherwise each tab in turn until the row shows.
+        for(size_t strip : strips) {
+            if(!healthy() || shown()) break;
+            const auto& c=items[strip].callbacks;
+            const int start=*c.active_tab;
+            bool found=false;
+            for(uint32_t t=0;t<c.tab_count && healthy() && !found;++t) { set_tab(strip,static_cast<int>(t)); found=shown(); }
+            if(!found && healthy()) set_tab(strip,start);
+        }
+        if(!healthy()) return;
+        collect_rows();
+        size_t on_top=0;
+        while(on_top<rows.size() && items[rows[on_top].item].callbacks.tab_count) ++on_top;
+        const auto row=std::ranges::find(rows,target,&Row::item);
+        selected=row!=rows.end() ? static_cast<size_t>(row-rows.begin()) : (on_top<rows.size() ? on_top : 0);
+        list_first=0; pending_scroll=0; sync_hover_after_scroll=false;
+        targets.clear();
+        clear_status();
+    };
+    size_t picked=std::string::npos;
+    if(!search_query.empty() && !capturing && !faulted_owner) {
+        const bool pointer_moved=(pointer_x!=last_pointer_x || pointer_y!=last_pointer_y) && pointer_x>=0 && pointer_y>=0;
+        const Hit* under=nullptr;
+        if(pointer_matches_layout && !panel_position.dragging && !search_changed) {
+            for(auto h=targets.rbegin();h!=targets.rend();++h) if(h->contains(pointer_x,pointer_y)) { under=&*h; break; }
+        }
+        if(under && (under->kind==Hit::Suggest || under->kind==Hit::Dropdown)) {
+            last_pointer_x=pointer_x; last_pointer_y=pointer_y;
+            if(under->kind==Hit::Suggest && pointer_moved) suggestion_selected=under->item;
+            if(wheel_steps) suggestion_scroll-=wheel_steps;
+            if(pointer_click && under->kind==Hit::Suggest && !pointer_close_only) picked=under->item;
+            wheel_steps=0;
+            pointer_click=false;
+        } else if(under && under->kind==Hit::Search && pointer_click) {
+            search_focused=true;
+            pointer_click=false;
+        } else if(pointer_click && !pointer_close_only) {
+            // A click anywhere else closes the list and goes on to what is under it.
+            search_query.clear();
+            search_focused=false;
+            suggestions.clear();
+        }
+        if(!search_query.empty() && picked==std::string::npos) {
+            bool held=false;
+            const bool typing=search_focused && (types_text(base_key(preferences.key(Up))) || types_text(base_key(preferences.key(Down))));
+            const int step=typing ? axis_input(frame,vertical,VK_UP,VK_DOWN,&held) :
+                axis_input(frame,vertical,preferences.key(Up),preferences.key(Down),&held);
+            if(step && !suggestions.empty()) {
+                const size_t n=suggestions.size();
+                suggestion_selected=step<0 ? (suggestion_selected==0 ? n-1 : suggestion_selected-1) : (suggestion_selected+1)%n;
+            }
+            if((frame->key_pressed(VK_RETURN) || pressed(Activate)) && suggestion_selected<suggestions.size()) picked=suggestion_selected;
+        }
+        if(!search_query.empty() && picked==std::string::npos) {
+            suggestion_refresh-=frame->delta_seconds;
+            if(suggestion_refresh<=0.0f) build_suggestions(); // answers that depend on where the player is
+        }
+    }
+    if(picked<suggestions.size() && !faulted_owner) {
+        const Suggestion chosen=suggestions[picked];
+        search_query.clear();
+        search_focused=false;
+        suggestions.clear();
         trace_selection=true;
-        host::trace("event=search results="+std::to_string(rows.size()-strips));
+        if(chosen.kind==Suggestion::Answer) {
+            const auto& source=search_sources[chosen.source];
+            host::trace("event=search_pick source="+source.title+" label="+chosen.entry.label);
+            call_arguments arguments;
+            arguments.source=&source.callbacks;
+            arguments.id=chosen.entry.id;
+            call_mod(source.owner,call::pick,nullptr,source.callbacks.user,&arguments);
+        } else {
+            reveal(chosen.item);
+            host::trace("event=search_pick label="+std::string(translate(items[chosen.item].label.c_str()))+
+                " found="+std::to_string(selected<rows.size() && rows[selected].item==chosen.item));
+        }
+        horizontal={}; vertical={};
     }
     if (wheel_steps && panel_bounds.w>0 && panel_bounds.contains(pointer_x,pointer_y))
         host::trace("event=scroll input=mouse direction="+std::string(wheel_steps>0 ? "up" : "down")+
@@ -1191,7 +1647,7 @@ void frame(const victory_mod_frame* frame) {
         targets.clear();
         clear_status();
         if (!faulted_owner && generation == seen) collect_rows();
-    } else if (!capturing && !rows.empty() && !faulted_owner) {
+    } else if (!capturing && !rows.empty() && !faulted_owner && search_query.empty() && picked==std::string::npos) {
         const auto previous_selection = selected;
         selected = (std::min)(selected, rows.size() - 1);
         bool held=false;

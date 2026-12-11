@@ -17,6 +17,11 @@ void measure(float size,const char* s,float* width,float* height){if(width)*widt
 void text(float x,float y,float size,uint32_t color,const char* s){if(capture_updates)update_text.emplace_back(s);if(capture && color==0x78D5CCFF && size!=15){if(!drawn.empty())drawn+=" ";drawn+=s;}float width;measure(size,s,&width,nullptr);bounds(x,y,width,size);if(s==menu::items[menu::selected].label)selectedVisible=true;}
 static int activeTab=0, activations=0, change=0;
 static int pressedKey=0, heldKey=0;
+static bool revealed() {
+    return std::ranges::any_of(host::trace_lines,[](const std::string& line){
+        return line.find("event=search_pick")!=line.npos && line.find("found=1")!=line.npos;
+    });
+}
 static void interactions() {
     menu::items.clear();
     menu::set_current(reinterpret_cast<void*>(1),"Menu");
@@ -73,7 +78,9 @@ static void interactions() {
     pressedKey='Q';tick();if(activeTab!=4 || menu::selected!=0)std::exit(19);
     menu::selected=2; pressedKey='E';tick();if(activeTab!=0 || menu::selected!=0)std::exit(20);
     {
-        // Search: finds a row of another tab, ignores Turkish marks, Enter runs it, Esc clears then leaves.
+        // Search: the list under the box finds a row of another tab, ignoring Turkish marks; Enter
+        // takes the menu to that tab with the row selected, and a second Enter runs it. Esc clears the
+        // query, then leaves the box.
         static int warps=0;
         victory_menu_item warp{}; warp.struct_size=sizeof(warp); warp.label="Işınlan";
         warp.on_activate=[](void*){++warps;};
@@ -84,14 +91,20 @@ static void interactions() {
         if(!menu::search_focused)std::exit(60);
         menu::search_query="ISINLANx";
         pressedKey=VK_BACK;tick();
-        if(menu::search_query!="ISINLAN" || menu::selected!=1)std::exit(61);
+        if(menu::search_query!="ISINLAN" || menu::suggestions.size()!=1 || menu::suggestions[0].item!=menu::items.size()-1 ||
+           menu::dropdown_bounds.w<=0)std::exit(61);
+        host::trace_lines.clear();
         pressedKey=VK_RETURN;tick();
-        if(warps!=1 || activeTab!=0)std::exit(62);
+        if(warps!=0 || activeTab!=3 || !menu::search_query.empty() || menu::search_focused || !revealed())std::exit(62);
+        pressedKey=VK_RETURN;tick();
+        if(warps!=1)std::exit(65);
+        hit(menu::Hit::Search,0,0);tick();
+        menu::search_query="isin";
         pressedKey=VK_ESCAPE;tick();
         if(!menu::search_query.empty() || !menu::search_focused)std::exit(63);
         pressedKey=VK_ESCAPE;tick();
         if(menu::search_focused)std::exit(64);
-        menu::selected=0;tick();
+        activeTab=0;menu::selected=0;tick();
     }
     hit(menu::Hit::Close,0,0);tick();if(menu::open)std::exit(18);
     pressedKey='E';tick();if(activeTab!=0)std::exit(21);
@@ -122,6 +135,78 @@ static void interactions() {
     menu::capture_binding="menu.toggle";
     hit(menu::Hit::Close,0,0);tick();
     if(menu::open || !menu::capture_binding.empty())std::exit(47);
+}
+// The search list: one feature shown on two pages is listed once and opens on its category page;
+// a source's answers come under their own heading with an icon, and a click hands back their id.
+static void search_interactions() {
+    menu::items.clear();
+    menu::search_sources.clear();
+    menu::suggestions.clear();
+    static int page=0, lines=0, picked=-1, home_runs=0;
+    menu::set_current(reinterpret_cast<void*>(3),"Trainer");
+    static const char* names[]={"Ana menü","Oyuncu"};
+    victory_menu_item tabs{}; tabs.struct_size=sizeof(tabs); tabs.label="Kategori";
+    tabs.tab_names=names; tabs.tab_count=2; tabs.active_tab=&page;
+    tabs.on_adjust=[](void*,int dir,int,int){page=(page+dir+2)%2;};
+    menu::api()->add_item(&tabs);
+    const auto run=[](void*){++home_runs;};
+    const auto value=[](void*,char* out,size_t size){std::snprintf(out,size,"KAPALI");};
+    for(int copy=0;copy<2;++copy) {
+        victory_menu_item god{}; god.struct_size=sizeof(god); god.label="Ölümsüzlük";
+        god.on_activate=run; god.value=value; god.section=names[copy];
+        god.visible=copy ? +[](void*)->int{return page==1;} : +[](void*)->int{return page==0;};
+        menu::api()->add_item(&god);
+    }
+    for(int i=0;i<6;++i) {
+        victory_menu_item other{}; other.struct_size=sizeof(other); other.label="Başka";
+        other.on_activate=[](void*){};
+        menu::api()->add_item(&other);
+    }
+    victory_search_source source{}; source.struct_size=sizeof(source); source.title="Yerler";
+    source.find=[](void*,const char* query,victory_search_entry* out,int capacity)->int{
+        if(std::string_view(query)!="gas" || capacity<2) return 0;
+        out[0]={}; std::snprintf(out[0].label,sizeof(out[0].label),"Xero Gas Station");
+        std::snprintf(out[0].detail,sizeof(out[0].detail),"En yakın · Benzinlik · Ocean Beach · 120 m");
+        std::snprintf(out[0].icon,sizeof(out[0].icon),"gas"); out[0].id=7;
+        out[1]=out[0]; out[1].id=9; std::snprintf(out[1].icon,sizeof(out[1].icon),"no-such-icon");
+        return 2;
+    };
+    source.activate=[](void*,uint32_t id){picked=int(id);};
+    if(!menu::api()->add_search_source(&source)) std::exit(70);
+    victory_mod_frame f{}; f.struct_size=sizeof(f); f.width=1280;f.height=720; w=1280;h=720;
+    f.draw_rect=rect; f.draw_text=text; f.measure_text=measure; f.delta_seconds=.1f;
+    f.draw_polyline=[](const float* xy,uint32_t count,uint32_t,float,int){
+        for(uint32_t i=0;i<count;++i) bounds(xy[i*2],xy[i*2+1],0,0);
+        ++lines;
+    };
+    f.key_pressed=[](uint32_t k){return int(k==pressedKey);};
+    f.key_down=[](uint32_t k){return int(k==heldKey);};
+    menu::open=true;menu::selected=0;menu::search_focused=true;
+    auto tick=[&]{menu::frame(&f);pressedKey=0;menu::pointer_input(-1,-1,false,0);};
+    tick();
+    menu::search_query="olumsuzx";pressedKey=VK_BACK;tick();
+    if(menu::suggestions.size()!=1 || menu::items[menu::suggestions[0].item].section!="Oyuncu")std::exit(71);
+    host::trace_lines.clear();
+    pressedKey=VK_RETURN;tick();
+    if(page!=1 || home_runs!=0 || !revealed())std::exit(72);
+    menu::search_focused=true;menu::search_query="gasx";pressedKey=VK_BACK;tick();
+    if(menu::suggestions.size()!=2 || menu::suggestions[0].kind!=menu::Suggestion::Answer || lines==0)std::exit(73);
+    pressedKey=VK_DOWN;tick();
+    if(menu::suggestion_selected!=1)std::exit(74);
+    const auto second=std::ranges::find_if(menu::targets,[](const menu::Hit& t){return t.kind==menu::Hit::Suggest && t.item==1;});
+    if(second==menu::targets.end())std::exit(75);
+    menu::pointer_input(second->x+4,second->y+4,true,0);tick();
+    if(picked!=9 || !menu::search_query.empty() || menu::dropdown_bounds.w>0)std::exit(76);
+    menu::search_focused=true;menu::search_query="zzzx";pressedKey=VK_BACK;tick();
+    if(!menu::suggestions.empty())std::exit(77);
+    // A click outside the list closes it and goes on to what is under it.
+    const auto tab=std::ranges::find_if(menu::targets,[](const menu::Hit& t){return t.kind==menu::Hit::Tab && t.argument==0;});
+    if(tab==menu::targets.end())std::exit(78);
+    menu::pointer_input(tab->x+4,tab->y+4,true,0);tick();
+    if(!menu::search_query.empty() || page!=0)std::exit(79);
+    menu::remove_owner(reinterpret_cast<void*>(3));
+    if(!menu::search_sources.empty())std::exit(80);
+    menu::open=false;
 }
 static void preferences_interactions() {
     auto fixture=std::filesystem::temp_directory_path()/(L"vice-trainer-panel-"+std::to_wstring(GetCurrentProcessId()));
@@ -358,6 +443,7 @@ for(auto [width,height]:{std::pair{320,200},{640,360},{864,776},{1280,720},{1920
     if(width>=1920 && panelWidth!=780)return 8;
 }
 interactions();puts("Tabs, arrows, row actions, wheel, close, drag and reopen passed");
+search_interactions();puts("Search list, duplicate rows, page reveal, place answers and icons passed");
 preferences_interactions();puts("Language, shortcut capture, duplicate prevention, remapping and persistence passed");
 puts("Update notices and installed version transition passed");
 puts("456 panel selections and six full-length selected values passed");}

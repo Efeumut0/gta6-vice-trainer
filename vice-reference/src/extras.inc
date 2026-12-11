@@ -138,6 +138,8 @@ Vector3 cameraStep(float pitch, float yaw, float forward, float side, float up, 
 // the trainer while the player is frozen, as ScriptHook VI's trainer documents it.
 constexpr Hash scriptedCamera = 0x019286A9u;
 constexpr Hash inputLookLR = 0xA987235Fu, inputLookUD = 0xD2047988u, inputMoveLR = 0x4D8FB4C1u, inputMoveUD = 0xFDA83190u;
+constexpr uint64_t camExists = 0x89B028FBEAC52BA8ull, camRendering = 0x3AC92C60BBEA0759ull,
+    lookInverted = 0xED7FFEF28849EDACull;
 struct FreecamState {
     int cam = 0;
     Vector3 pos{};
@@ -146,6 +148,13 @@ struct FreecamState {
     bool haveLook = false;
     Entity frozen{};
     ULONGLONG last = 0;
+    bool rawMouse = false;     // the mouse's own motion has been seen: the gameplay camera is no longer followed
+    ULONGLONG lastMouse = 0;
+    float mouseScale = 1.f;    // LARP's look sensitivity
+    bool mouseInvert = false;  // LARP's inverted mouse
+    bool padInvert = false;    // the game's inverted look, for the pad read through XInput
+    ULONGLONG lastRetake = 0;
+    int retakes = 0;
 } freecam;
 bool freecamNatives() {
     for (auto id : {0x15B993B9A8320786ull, 0x9EC7FF3778D6A435ull, 0x1B6BD1B0CCD7EE98ull, 0x611B6219061182BEull,
@@ -154,12 +163,12 @@ bool freecamNatives() {
         if (!nativeExists(id)) return false;
     return true;
 }
-void releaseFreecam() {
+void releaseFreecam(bool camLeft = true) {
     if (!freecam.cam) return;
     CAM::RENDER_SCRIPT_CAMS(FALSE, FALSE, 0, TRUE, FALSE, 0);
     if (freecam.frozen.valid() && freecam.frozen != noclipEntity && ENTITY::DOES_ENTITY_EXIST(freecam.frozen))
         ENTITY::FREEZE_ENTITY_POSITION(freecam.frozen, FALSE);
-    CAM::DESTROY_CAM(freecam.cam, FALSE);
+    if (camLeft) CAM::DESTROY_CAM(freecam.cam, FALSE);
     freecam = {};
 }
 
@@ -247,6 +256,8 @@ bool finitePosition(Vector3 v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 constexpr int deferred = -8;
+int startRevealMap();
+int startDiscoverPlaces(Ped p);
 constexpr float carJumpImpulse = 14.f, carJumpMaxSpeed = 48.f;
 struct PendingCheck {
     Id id=Count;
@@ -638,6 +649,8 @@ int apply(Id id,int opt,Ped p) {
         activeOptions[id] = opt;
         return deferred;
     }
+    case RevealMap: return startRevealMap();
+    case DiscoverPlaces: return startDiscoverPlaces(p);
     default: return -6;
     }
     if(nativeFailureCount()!=failuresBefore)return -6;
@@ -662,6 +675,10 @@ void tickFreecam(Ped p) {
             return;
         }
         freecam = {cam, pos, pitch, yaw, pitch, yaw, true, mover, now};
+        long staleX = 0, staleY = 0;
+        rawMouseTake(staleX, staleY); // motion from before the camera was on
+        larpMouseSettings(freecam.mouseScale, freecam.mouseInvert);
+        freecam.padInvert = nativeExists(lookInverted) && PAD::IS_LOOK_INVERTED();
         if (nativeExists(0x311391AF095691A5ull) && nativeExists(0x77262BD6D89991A6ull)) {
             const float fov = CAM::GET_GAMEPLAY_CAM_FOV();
             if (std::isfinite(fov) && fov > 1.f && fov < 170.f) CAM::SET_CAM_FOV(cam, fov);
@@ -670,6 +687,23 @@ void tickFreecam(Ped p) {
         CAM::SET_CAM_ACTIVE(cam, TRUE);
         CAM::RENDER_SCRIPT_CAMS(TRUE, FALSE, 0, TRUE, FALSE, 0);
     } else {
+        // A mission or shop cleanup can destroy every script camera, ours too: make a new one in its place.
+        if (nativeExists(camExists) && !CAM::DOES_CAM_EXIST(freecam.cam)) {
+            const int cam = CAM::CREATE_CAMERA(scriptedCamera, TRUE);
+            if (!cam) { activeOptions[Freecam] = 0; releaseFreecam(false); completeAction(Freecam, -6); return; }
+            freecam.cam = cam;
+            CAM::SET_CAM_ACTIVE(cam, TRUE);
+            CAM::RENDER_SCRIPT_CAMS(TRUE, FALSE, 0, TRUE, FALSE, 0);
+            logLine("Free camera: the game destroyed the camera, made a new one");
+        }
+        // A script that turns on a camera of its own (a cutscene, a wardrobe or shop view, a mission scene)
+        // takes the screen from the free camera. Take it back while the free camera is on.
+        if (nativeExists(camRendering) && !CAM::IS_CAM_RENDERING(freecam.cam) && now - freecam.lastRetake >= 250) {
+            CAM::SET_CAM_ACTIVE(freecam.cam, TRUE);
+            CAM::RENDER_SCRIPT_CAMS(TRUE, FALSE, 0, TRUE, FALSE, 0);
+            if (freecam.retakes++ == 0) logLine("Free camera: took the screen back from another camera");
+            freecam.lastRetake = now;
+        }
         if (freecam.frozen != mover) {
             // Got in or out of a vehicle: hold the new body instead.
             if (freecam.frozen.valid() && freecam.frozen != noclipEntity && ENTITY::DOES_ENTITY_EXIST(freecam.frozen))
@@ -679,19 +713,45 @@ void tickFreecam(Ped p) {
         }
         const float dt = std::clamp(static_cast<float>(now - freecam.last) * 0.001f, 0.001f, 0.2f);
         freecam.last = now;
-        // Look and move from the game's own controls (mouse and pad), plus the no-clip keys.
-        constexpr float turn = 1.5707964f; // 90 degrees a second at full deflection
+        // Look. A script that holds the camera still (a wardrobe or shop view, a cutscene, a mission scene,
+        // a phone or map screen) blocks the game's look control, and the gameplay camera then turns only
+        // inside that script's limits. So the free camera reads the mouse's own motion (what LARP reads
+        // before it becomes the look stick) and the pad's sticks through XInput: no script can block those.
+        // The game's look control is used only for input neither of them sees (a pad that is not an Xbox
+        // pad, say), and the gameplay camera only while the mouse's motion is not seen at all.
+        constexpr float turn = 1.5707964f;      // 90 degrees a second at full deflection
+        constexpr float mouseTurn = 0.0022f;    // radians a mouse count at LARP sensitivity 1 (about 0.13 degrees)
         const bool focused = gameFocused();
-        const float lookX = focused ? PAD::GET_CONTROL_NORMAL(0, inputLookLR) : 0.f;
-        const float lookY = focused ? PAD::GET_CONTROL_NORMAL(0, inputLookUD) : 0.f;
+        long mouseX = 0, mouseY = 0;
+        if (rawMouseTake(mouseX, mouseY) && focused) {
+            freecam.rawMouse = true;
+            freecam.lastMouse = now;
+            const float k = mouseTurn * freecam.mouseScale;
+            freecam.yaw -= static_cast<float>(mouseX) * k;
+            freecam.pitch = std::clamp(freecam.pitch + static_cast<float>(freecam.mouseInvert ? mouseY : -mouseY) * k,
+                                       -1.55f, 1.55f);
+        }
+        float sticks[4] = {};
+        const bool pad = focused && padSticksRaw(sticks);
+        const bool padLook = pad && (sticks[2] != 0.f || sticks[3] != 0.f);
+        // LARP's look stick still moves for a moment after the mouse stops; it is the mouse already counted.
+        const bool mouseRecent = freecam.rawMouse && now - freecam.lastMouse < 150;
+        float lookX = 0.f, lookY = 0.f; // right and down positive, as the game's look control reads
+        if (padLook) {
+            lookX = sticks[2];
+            lookY = freecam.padInvert ? sticks[3] : -sticks[3];
+        } else if (focused && !mouseRecent) {
+            lookX = PAD::GET_CONTROL_NORMAL(0, inputLookLR);
+            lookY = PAD::GET_CONTROL_NORMAL(0, inputLookUD);
+        }
         const bool looked = (std::isfinite(lookX) && lookX != 0.f) || (std::isfinite(lookY) && lookY != 0.f);
         if (std::isfinite(lookX)) freecam.yaw -= lookX * turn * dt;
         if (std::isfinite(lookY)) freecam.pitch = std::clamp(freecam.pitch - lookY * turn * dt, -1.55f, 1.55f);
-        // The gameplay camera keeps turning with the mouse behind the script camera (no clip steers by it).
-        // When the look input reads nothing, its turn since the last frame turns the free camera.
+        // Without the mouse's own motion, the gameplay camera keeps turning with the mouse behind the script
+        // camera (no clip steers by it): when the look input reads nothing, its turn turns the free camera.
         float gamePitch = 0.f, gameYaw = 0.f;
         if (cameraRotation(gamePitch, gameYaw)) {
-            if (freecam.haveLook && !looked && focused) {
+            if (freecam.haveLook && !looked && focused && !freecam.rawMouse) {
                 float dYaw = gameYaw - freecam.lookYaw;
                 if (dYaw > 3.1415927f) dYaw -= 6.2831853f;
                 if (dYaw < -3.1415927f) dYaw += 6.2831853f;
@@ -705,8 +765,9 @@ void tickFreecam(Ped p) {
         float forward = (keyHeld('W') ? 1.0f : 0.0f) - (keyHeld('S') ? 1.0f : 0.0f);
         float side = (keyHeld('D') ? 1.0f : 0.0f) - (keyHeld('A') ? 1.0f : 0.0f);
         const float up = (keyHeld(VK_SPACE) ? 1.0f : 0.0f) - (keyHeld(VK_CONTROL) ? 1.0f : 0.0f);
-        const float padForward = focused ? -PAD::GET_CONTROL_NORMAL(0, inputMoveUD) : 0.f;
-        const float padSide = focused ? PAD::GET_CONTROL_NORMAL(0, inputMoveLR) : 0.f;
+        const bool padMove = pad && (sticks[0] != 0.f || sticks[1] != 0.f);
+        const float padForward = padMove ? sticks[1] : focused ? -PAD::GET_CONTROL_NORMAL(0, inputMoveUD) : 0.f;
+        const float padSide = padMove ? sticks[0] : focused ? PAD::GET_CONTROL_NORMAL(0, inputMoveLR) : 0.f;
         if (forward == 0.f && std::isfinite(padForward)) forward = padForward;
         if (side == 0.f && std::isfinite(padSide)) side = padSide;
         const float distance = static_cast<float>(freecamSpeed.load()) * (keyHeld(VK_SHIFT) ? 3.0f : 1.0f) * dt;
@@ -798,9 +859,245 @@ void tickVehicleMove(Ped p) {
     vehicleMoveResult = nativeFailureCount() == before ? 1 : -6;
 }
 
+// Reveal map: Kerosene's Reveal Map (MIT; Kyuhl, pull request #48). The pause map has one fog map,
+// 0x36548962 (read from the running 1.0.2.1 game); the reveal native ignores any other hash. Its fog is
+// cleared every 25 m over the bounds of the map's places, z 0, a few milliseconds of each script frame.
+constexpr Hash fogMap = 0x36548962u;
+constexpr uint64_t fowReveal = 0xA99134918CCB7BFDull, fowUpdate = 0x0815AC2C9CD55EF4ull;
+constexpr float fowStep = 25.f, mapX0 = -10500.f, mapX1 = 3800.f, mapY0 = -8700.f, mapY1 = 9600.f;
+constexpr int fowColumns = int((mapX1 - mapX0) / fowStep) + 1, fowRows = int((mapY1 - mapY0) / fowStep) + 1;
+constexpr int fowFrameBudgetMs = 4;
+struct RevealJob {
+    bool active = false;
+    int row = 0, column = 0;
+    uint64_t points = 0, frames = 0;
+    ULONGLONG started = 0;
+} revealJob;
+int startRevealMap() {
+    if (revealJob.active) return duplicate_request;
+    if (!nativeExists(fowReveal) || !nativeExists(fowUpdate)) return -6;
+    revealJob = {true, 0, 0, 0, 0, GetTickCount64()};
+    return deferred; // finished by tickRevealMap
+}
+void tickRevealMap() {
+    auto& job = revealJob;
+    if (!job.active) return;
+    LARGE_INTEGER frequency{}, start{}, now{};
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&start);
+    const LONGLONG budget = frequency.QuadPart * fowFrameBudgetMs / 1000;
+    const auto before = nativeFailureCount();
+    ++job.frames;
+    for (int sinceCheck = 0; job.row < fowRows;) {
+        HUD::SET_MINIMAP_FOW_REVEAL_COORDINATE(
+            Vector3{mapX0 + job.column * fowStep, mapY0 + job.row * fowStep, 0.f, 0.f}, fogMap);
+        ++job.points;
+        if (++job.column == fowColumns) { job.column = 0; ++job.row; }
+        if (++sinceCheck < 64) continue;
+        sinceCheck = 0;
+        if (nativeFailureCount() != before) break;
+        QueryPerformanceCounter(&now);
+        if (now.QuadPart - start.QuadPart >= budget) break;
+    }
+    if (nativeFailureCount() == before && job.row < fowRows) return;
+    if (nativeFailureCount() == before) MAP::_SET_MINIMAP_FOW_SHOULD_UPDATE(TRUE, fogMap);
+    const bool ok = nativeFailureCount() == before;
+    job.active = false;
+    char line[160];
+    std::snprintf(line, sizeof(line), "Reveal map %s: %llu points over %llu frames in %llu ms",
+        ok ? "finished" : "failed", static_cast<unsigned long long>(job.points),
+        static_cast<unsigned long long>(job.frames), static_cast<unsigned long long>(GetTickCount64() - job.started));
+    logLine(line);
+    completeAction(RevealMap, ok ? RevealMap + 1 : -6);
+}
+
+// Discover places: the game discovers a shop or place once the player is near it, so the player (or the
+// vehicle they sit in) is held frozen above each listed place for a couple of script frames, then brought
+// back where they started. Frames in which the game timer stands still (pause menu, map) or a loading
+// screen or character switch shows don't count, so the tour waits there and goes on afterwards.
+struct PlacePoint { float x, y; };
+constexpr PlacePoint discoverPlaces[] = {
+#include "discover_places.inc"
+};
+static_assert(sizeof(discoverPlaces) / sizeof(discoverPlaces[0]) == discover_place_count);
+constexpr int framesPerPlace = 2;
+constexpr float placeHeightAbove = 3.f, placeFallbackHeight = 30.f;
+constexpr uint64_t placeNatives[] = {0xE5D157829F6B52FEull, 0x53E25C7ADC65CCAEull, 0x294E68AB82610485ull,
+    0x582C0998B0981713ull, 0x12754704D63DB404ull, 0x6C660BB25792A0F9ull};
+struct DiscoverJob {
+    bool active = false, cancel = false;
+    Ped player{};
+    Entity mover{};
+    Vector3 origin{};
+    int index = 0, frames = 0, lastTimer = 0;
+    ULONGLONG started = 0;
+} discoverJob;
+void finishDiscover(int result) {
+    auto& job = discoverJob;
+    if (job.mover.valid() && ENTITY::DOES_ENTITY_EXIST(job.mover)) {
+        ENTITY::FREEZE_ENTITY_POSITION(job.mover, FALSE);
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(job.mover, job.origin, FALSE, FALSE, FALSE, -1.f);
+        ENTITY::SET_ENTITY_VELOCITY(job.mover, {});
+    }
+    char line[160];
+    const int visited = (std::min)(discover_place_count, job.index + (job.frames > 0 ? 1 : 0));
+    std::snprintf(line, sizeof(line), "Discover places %s: %d of %d places in %llu ms",
+        result == DiscoverPlaces + 1 ? "finished" : result == cancelled ? "cancelled" : "stopped",
+        visited, discover_place_count, static_cast<unsigned long long>(GetTickCount64() - job.started));
+    logLine(line);
+    activeOptions[DiscoverPlaces] = 0;
+    job = {};
+    completeAction(DiscoverPlaces, result);
+}
+int startDiscoverPlaces(Ped p) {
+    auto& job = discoverJob;
+    if (job.active) { job.cancel = true; return deferred; } // pressed again while running: cancel
+    for (auto native : placeNatives) if (!nativeExists(native)) return -6;
+    const Entity seat = PED::GET_VEHICLE_PED_IS_USING(p, FALSE);
+    const Entity mover = seat.valid() && ENTITY::DOES_ENTITY_EXIST(seat) ? seat : Entity(p);
+    const Vector3 origin = ENTITY::GET_ENTITY_COORDS(mover, FALSE);
+    if (!finitePosition(origin)) return -6;
+    job = {true, false, p, mover, origin, 0, 0, MISC::GET_GAME_TIMER(), GetTickCount64()};
+    activeOptions[DiscoverPlaces] = 1;
+    return deferred; // finished by tickDiscoverPlaces
+}
+void tickDiscoverPlaces(Ped p) {
+    auto& job = discoverJob;
+    if (!job.active) return;
+    if (!p.valid() || p != job.player || !ENTITY::DOES_ENTITY_EXIST(job.mover)) { finishDiscover(-1); return; }
+    if (job.cancel) { finishDiscover(cancelled); return; }
+    const int timer = MISC::GET_GAME_TIMER();
+    const bool running = timer != job.lastTimer;
+    job.lastTimer = timer;
+    if (!running || (nativeExists(0x6F9A64F38E2B40A7ull) && DLC::GET_IS_LOADING_SCREEN_ACTIVE()) ||
+        (nativeExists(0xAD6886E212DF34E0ull) && STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS())) return;
+    if (job.frames > 0) {
+        if (--job.frames > 0) return;
+        ++job.index;
+    }
+    if (job.index >= discover_place_count) { finishDiscover(DiscoverPlaces + 1); return; }
+    const auto& place = discoverPlaces[job.index];
+    float ground = PATHFIND::GET_APPROX_HEIGHT_FOR_POINT(place.x, place.y);
+    if (!std::isfinite(ground) || ground < -100.f || ground > 1500.f) ground = placeFallbackHeight - placeHeightAbove;
+    const auto before = nativeFailureCount();
+    ENTITY::FREEZE_ENTITY_POSITION(job.mover, TRUE);
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(job.mover, Vector3{place.x, place.y, ground + placeHeightAbove, 0.f},
+        FALSE, FALSE, FALSE, -1.f);
+    if (nativeFailureCount() != before) { finishDiscover(-6); return; }
+    job.frames = framesPerPlace;
+    activeOptions[DiscoverPlaces] = job.index + 1;
+}
+
+// Place teleport: the search box's places have no height. The player, or the vehicle they sit in, is held
+// frozen above the place while the game loads its collision, then set on the ground found under it. Frames
+// in which the game timer stands still or a loading screen shows don't count.
+constexpr uint64_t placeGroundNative = 0x9CE61954D5D63565ull;    // GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD
+constexpr uint64_t placeCollisionNative = 0x9D5FCC36F5C8DF0Eull; // REQUEST_COLLISION_AT_COORD
+constexpr uint64_t placeFloorNative = 0xB0D1AE7ACC9AEE5Cull;     // GET_APPROX_FLOOR_FOR_POINT
+constexpr int placeSettleFrames = 3, placeWaitFrames = 240;
+std::mutex placeMoveMutex;
+bool placeMoveQueued = false;
+float placeMoveX = 0.f, placeMoveY = 0.f;
+std::atomic<int> placeMoveResult{0}; // 0 nothing to report, 1 on the ground, 2 ground not found, -2 no player, -6 native failure, -7 busy
+struct PlaceJob {
+    bool active = false, seated = false;
+    Ped player{};
+    Entity mover{};
+    float x = 0.f, y = 0.f, hold = 0.f, floor = 0.f;
+    int frames = 0, lastTimer = 0;
+} placeJob;
+bool placeHeightValid(float z) { return std::isfinite(z) && z > -100.f && z < 1500.f; }
+void finishPlaceMove(float z, int result) {
+    auto& job = placeJob;
+    if (ENTITY::DOES_ENTITY_EXIST(job.mover)) {
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(job.mover, Vector3{job.x, job.y, z, 0.f}, FALSE, FALSE, FALSE, -1.f);
+        ENTITY::FREEZE_ENTITY_POSITION(job.mover, FALSE);
+        ENTITY::SET_ENTITY_VELOCITY(job.mover, {});
+        if (job.seated && nativeExists(vehicleOnGroundNative)) vh::invoke<BOOL>(vehicleOnGroundNative, job.mover, BOOL{TRUE}, 0, BOOL{FALSE});
+    }
+    char line[128];
+    std::snprintf(line, sizeof(line), "Place teleport to %.0f, %.0f: %s at z %.1f after %d frames", job.x, job.y,
+        result == 1 ? "ground" : "no ground found, estimated height", z, job.frames);
+    logLine(line);
+    job = {};
+    placeMoveResult = result;
+}
+// The first ground under each probe height, lowest probe first so a street wins over a roof.
+bool findPlaceGround(float* ground) {
+    auto& job = placeJob;
+    const float starts[] = {job.floor + 4.f, job.floor + 15.f, job.hold + 5.f};
+    for (float start : starts) {
+        if (!placeHeightValid(start)) continue;
+        Vector3 probe{job.x, job.y, start, 0.f};
+        alignas(16) float z = 0.f;
+        alignas(16) Vector3 normal{};
+        if (vh::invoke<BOOL>(placeGroundNative, probe, reinterpret_cast<Any>(&z), reinterpret_cast<Any>(&normal)) &&
+            placeHeightValid(z) && z <= start) {
+            *ground = z;
+            return true;
+        }
+    }
+    return false;
+}
+void tickPlaceMove(Ped p) {
+    auto& job = placeJob;
+    bool start = false;
+    {
+        std::lock_guard<std::mutex> lock(placeMoveMutex);
+        if (placeMoveQueued) {
+            placeMoveQueued = false;
+            start = true;
+            job.x = placeMoveX;
+            job.y = placeMoveY;
+        }
+    }
+    if (start) {
+        if (discoverJob.active) { job = {}; placeMoveResult = -7; return; }
+        if (job.active && ENTITY::DOES_ENTITY_EXIST(job.mover)) ENTITY::FREEZE_ENTITY_POSITION(job.mover, FALSE);
+        if (!p.valid() || !ENTITY::DOES_ENTITY_EXIST(p)) { job = {}; placeMoveResult = -2; return; }
+        for (auto native : placeNatives) if (!nativeExists(native)) { job = {}; placeMoveResult = -6; return; }
+        if (!nativeExists(placeGroundNative)) { job = {}; placeMoveResult = -6; return; }
+        const Entity seat = PED::GET_VEHICLE_PED_IS_USING(p, FALSE);
+        job.seated = seat.valid() && ENTITY::DOES_ENTITY_EXIST(seat);
+        job.mover = job.seated ? seat : Entity(p);
+        job.player = p;
+        float height = PATHFIND::GET_APPROX_HEIGHT_FOR_POINT(job.x, job.y);
+        if (!placeHeightValid(height)) height = placeFallbackHeight - placeHeightAbove;
+        job.hold = height + placeHeightAbove;
+        job.floor = nativeExists(placeFloorNative) ? vh::invoke<float>(placeFloorNative, job.x, job.y) : height;
+        if (!placeHeightValid(job.floor) || job.floor > height + 1.f) job.floor = height;
+        job.frames = 0;
+        job.lastTimer = MISC::GET_GAME_TIMER();
+        job.active = true;
+        const auto before = nativeFailureCount();
+        ENTITY::FREEZE_ENTITY_POSITION(job.mover, TRUE);
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(job.mover, Vector3{job.x, job.y, job.hold, 0.f}, FALSE, FALSE, FALSE, -1.f);
+        ENTITY::SET_ENTITY_VELOCITY(job.mover, {});
+        if (nativeFailureCount() != before) { ENTITY::FREEZE_ENTITY_POSITION(job.mover, FALSE); job = {}; placeMoveResult = -6; return; }
+        return;
+    }
+    if (!job.active) return;
+    if (!p.valid() || p != job.player || !ENTITY::DOES_ENTITY_EXIST(job.mover)) { job = {}; placeMoveResult = -2; return; }
+    const int timer = MISC::GET_GAME_TIMER();
+    const bool running = timer != job.lastTimer;
+    job.lastTimer = timer;
+    if (!running || (nativeExists(0x6F9A64F38E2B40A7ull) && DLC::GET_IS_LOADING_SCREEN_ACTIVE()) ||
+        (nativeExists(0xAD6886E212DF34E0ull) && STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS())) return;
+    ++job.frames;
+    if (nativeExists(placeCollisionNative)) vh::invoke<void>(placeCollisionNative, Vector3{job.x, job.y, job.floor, 0.f});
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(job.mover, Vector3{job.x, job.y, job.hold, 0.f}, FALSE, FALSE, FALSE, -1.f);
+    if (job.frames < placeSettleFrames) return;
+    float ground = 0.f;
+    if (findPlaceGround(&ground)) { finishPlaceMove(ground + (job.seated ? 0.6f : 1.f), 1); return; }
+    if (job.frames >= placeWaitFrames) finishPlaceMove(job.hold, 2);
+}
+
 void tick(Ped p) {
     vehicle_target::drain(GetTickCount64());
     tickVehicleMove(p);
+    tickRevealMap();
+    tickDiscoverPlaces(p);
+    tickPlaceMove(p);
     if(releaseRun.exchange(false)){
         {
             std::lock_guard<std::mutex> lock(commandMutex);
@@ -1026,6 +1323,21 @@ extern "C" __declspec(dllexport) int vehicleTeleport(float x,float y,float z) {
     vehicleMoveQueued = true;
     vehicleMoveResult = 0;
     return 1;
+}
+// Queues a teleport to a place with no known height (see tickPlaceMove); 1 when queued.
+// placeTeleportResult reports it once, then reads 0.
+extern "C" __declspec(dllexport) int placeTeleport(float x,float y) {
+    using namespace extension;
+    if (!ready.load() || !std::isfinite(x) || !std::isfinite(y)) return 0;
+    std::lock_guard<std::mutex> lock(placeMoveMutex);
+    placeMoveX = x;
+    placeMoveY = y;
+    placeMoveQueued = true;
+    placeMoveResult = 0;
+    return 1;
+}
+extern "C" __declspec(dllexport) int placeTeleportResult() {
+    return extension::placeMoveResult.exchange(0);
 }
 extern "C" __declspec(dllexport) int playerVehicleState() {
     return extension::playerSeated.load();

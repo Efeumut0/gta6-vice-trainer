@@ -42,9 +42,18 @@ void overlayEndFrame();    // script thread, after: publishes the frame's draw l
 
 // input.cpp
 void inputStart();         // after MH_Initialize
+void inputStartMouse();    // after MH_Initialize, PlayerVitals: the mouse's motion and plain pad reads only
 bool keyDownRaw(int vk);   // never blocked
 WORD padButtonsRaw();      // XINPUT_GAMEPAD_* of every connected pad, never blocked
 uint8_t padTriggersRaw();  // bit 0 left, bit 1 right trigger pressed
+// Sticks of every connected Xbox pad (XInput), never blocked: left x, left y, right x, right y, each -1..1
+// with the dead zone taken out, up and right positive. False when no pad is connected.
+bool padSticksRaw(float sticks[4]);
+// Mouse motion in counts since the last call, as the game itself reads it (GetRawInputData), so no script
+// can hold it back. False when the mouse has not moved.
+bool rawMouseTake(long& dx, long& dy);
+// LARP's mouse settings (Larp\controls.ini): look sensitivity and inverted up and down.
+void larpMouseSettings(float& sensitivity, bool& invertY);
 void inputEndFrame();
 
 uint64_t nativeFailureCount();

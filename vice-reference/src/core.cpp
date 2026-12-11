@@ -618,6 +618,7 @@ DWORD WINAPI start(void*) {
     inputStart();
     loadPlugins();
 #else
+    inputStartMouse();
     scriptRegister(g_self, runVitals);
 #endif
     st = MH_EnableHook(target);
