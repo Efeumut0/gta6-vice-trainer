@@ -295,7 +295,6 @@ const victory_game_api game_api = {
     api_add_stash,
     api_give_item,
     api_give_item_result,
-    api_set_weapon_source,
 };
 
 } // namespace

@@ -143,7 +143,7 @@ int wmain(int argc,wchar_t** argv){
     auto& cat=find("Kategori");
     // Movement, Vehicle, Player and World also list their home rows; Player adds the weapon class rows
     // (the model rows need PlayerVitals, which this test has not loaded).
-    for(int count:{13,19,27,15}){
+    for(int count:{13,19,26,15}){
         cat.on_activate(cat.user);
         int shown=0;for(const auto& r:rows)if(r.visible && r.visible(r.user))++shown;
         require(shown==count);
@@ -192,16 +192,6 @@ int wmain(int argc,wchar_t** argv){
     activate("Silah ver");
     require(message=="Yapışkan bomba veriliyor...");
     game.struct_size=sizeof(game);
-    // Weapon type: the row cycles through the game's acquisition reasons and hands each to the SDK.
-    static uint32_t weapon_reason=0xFFFFFFFFu;
-    game.set_weapon_source=[](uint32_t reason){ weapon_reason=reason; return VICTORY_GAME_OK; };
-    auto& source=find("Silah türü");
-    source.value(source.user,value,sizeof(value));require(std::string(value)=="<  Beyaz (varsayılan)  >");
-    source.on_adjust(source.user,1,0,0);require(weapon_reason==VICTORY_WEAPON_SOURCE_PURCHASED);
-    source.value(source.user,value,sizeof(value));require(std::string(value)=="<  Satın alınmış  >");
-    source.on_adjust(source.user,-1,0,0);source.on_adjust(source.user,-1,0,0);
-    require(weapon_reason==VICTORY_WEAPON_SOURCE_AWARDS);
-    source.on_adjust(source.user,1,0,0);require(weapon_reason==VICTORY_WEAPON_SOURCE_DEFAULT);
     static std::vector<std::string> item_queries;
     game.find_item=[](const char* name,uint32_t*) {
         item_queries.emplace_back(name);
@@ -325,7 +315,7 @@ int wmain(int argc,wchar_t** argv){
     require(message=="Odak yenileme bu oturumda hazır değil");
     // Every row has a shortcut id except the category strip and the copies of home rows on their pages.
     const auto copies=std::count_if(rows.begin(),rows.end(),[](const victory_menu_item& r){return !r.binding_id;});
-    require(copies==1+24);
+    require(copies==1+23);
     const auto row_count=rows.size();
     const auto shortcut_count=binding_ids.size();
     require(shortcut_count==row_count-copies);

@@ -851,30 +851,6 @@ void VICTORY_MOD_CALL weapon_value(void*, char* out, size_t size) {
 }
 void VICTORY_MOD_CALL weapon_activate(void*) { give_weapon_at(selected_weapon); }
 
-// The acquisition reason the game keeps on a weapon we give. Our default (white in the weapon wheel,
-// as if found) is the "scenario" reason; the game's own shop and rewards hand theirs over instead.
-struct weapon_source_option { const char* label; uint32_t reason; };
-constexpr weapon_source_option weapon_sources[] = {
-    {"Beyaz (varsayılan)", VICTORY_WEAPON_SOURCE_DEFAULT},
-    {"Satın alınmış", VICTORY_WEAPON_SOURCE_PURCHASED},
-    {"Hediye", VICTORY_WEAPON_SOURCE_GIVEN},
-    {"Ödül", VICTORY_WEAPON_SOURCE_AWARDS},
-};
-int weapon_source = 0;
-void apply_weapon_source() {
-    if (VICTORY_GAME_API_HAS(game, set_weapon_source)) game->set_weapon_source(weapon_sources[weapon_source].reason);
-}
-void VICTORY_MOD_CALL weapon_source_adjust(void*, int direction, int, int) {
-    constexpr int count = static_cast<int>(std::size(weapon_sources));
-    weapon_source = (weapon_source + (direction > 0 ? 1 : count - 1)) % count;
-    apply_weapon_source();
-}
-void VICTORY_MOD_CALL weapon_source_activate(void*) { weapon_source_adjust(nullptr, 1, 0, 0); }
-void VICTORY_MOD_CALL weapon_source_value(void*, char* out, size_t size) {
-    if (!VICTORY_GAME_API_HAS(game, set_weapon_source)) { local_format(out, size, "kullanılamıyor"); return; }
-    local_format(out, size, "<  %s  >", weapon_sources[weapon_source].label);
-}
-
 // The Player page lists weapons by class (gta6master's classes); the home page keeps the whole list.
 int weapon_class = 0;
 uint32_t class_weapon = 0; // position inside the chosen class
@@ -1752,8 +1728,6 @@ constexpr row rows[] = {
         stash_adjust, stash_value, nullptr, nullptr},
     {"Silah ver", "Seçtiğin silahı verir. Shift ile listede onar onar ilerlersin.", weapon_activate,
         weapon_adjust, weapon_value, nullptr, nullptr},
-    {"Silah türü", "Verilen silahın oyunda nasıl edinilmiş sayılacağını seçer (beyaz: yerden bulunmuş). Yalnızca bundan sonra verilen silahları etkiler.",
-        weapon_source_activate, weapon_source_adjust, weapon_source_value, nullptr, nullptr},
     {"Eşya ver", "Seçili eşyadan bir adet envantere eklemeyi dener.", supply_activate<supplies>, supply_adjust<supplies>, supply_value<supplies>, nullptr, nullptr},
     {"Ekipman ver", "Seçili ekipmanı envantere eklemeyi dener.", supply_activate<equipment>, supply_adjust<equipment>, supply_value<equipment>, nullptr, nullptr},
     {"Konumu kaydet", "Sağ/sol ile yuva seç. Enter ile konumu bu oturum için kaydet.", save_spot, select_slot, slot_name, nullptr, nullptr},
@@ -1768,7 +1742,7 @@ constexpr const char* home_binding_ids[]={
     "action.heal","action.restore_stamina","action.refill_focus","action.focus_lock","action.stamina_lock",
     "action.waypoint","action.god","action.ammo","action.rapid_fire","action.jam","action.explosive_ammo","action.one_shot_kill",
     "action.wanted_mode","action.money","action.bank","action.stash",
-    "action.give_weapon","action.weapon_source","action.give_item","action.give_equipment","action.save_position",
+    "action.give_weapon","action.give_item","action.give_equipment","action.save_position",
     "action.load_position","action.undo_teleport","action.skyfall","action.set_time",
 };
 static_assert(std::size(home_binding_ids)==std::size(rows));
@@ -1778,7 +1752,7 @@ constexpr int home_row_pages[]={
     extras::Player,extras::Player,extras::Player,extras::Player,extras::Player,
     extras::Movement,extras::Player,extras::Player,extras::Player,extras::Player,extras::Player,extras::Player,
     extras::Player,extras::Player,extras::Player,extras::Player,
-    -1,extras::Player,extras::Player,extras::Player,extras::Movement,
+    -1,extras::Player,extras::Player,extras::Movement,
     extras::Movement,extras::Movement,extras::Movement,extras::World,
 };
 static_assert(std::size(home_row_pages)==std::size(rows));

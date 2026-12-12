@@ -213,16 +213,7 @@ typedef struct victory_game_api {
     /* Grant a non-weapon inventory item by type hash on the title's next update. */
     victory_game_result(VICTORY_MOD_CALL* give_item)(uint32_t type, uint32_t count);
     victory_game_result(VICTORY_MOD_CALL* give_item_result)(uint32_t* type);
-    /* The acquisition reason later give_weapon calls hand the title with the weapon, a joaat hash
-     * such as VICTORY_WEAPON_SOURCE_PURCHASED; 0 restores the default. Added later: check
-     * VICTORY_GAME_API_HAS(game, set_weapon_source) first. */
-    victory_game_result(VICTORY_MOD_CALL* set_weapon_source)(uint32_t reason);
 } victory_game_api;
-
-#define VICTORY_WEAPON_SOURCE_DEFAULT   0u
-#define VICTORY_WEAPON_SOURCE_PURCHASED 0x05A6C39Du /* "purchased" */
-#define VICTORY_WEAPON_SOURCE_GIVEN     0x931119C0u /* "given" */
-#define VICTORY_WEAPON_SOURCE_AWARDS    0x43B7248Bu /* "awards" */
 
 /* 1 when the host's game API is new enough to have this member (members are added at the end). */
 #define VICTORY_GAME_API_HAS(api, member)     ((api) && (api)->struct_size >= offsetof(victory_game_api, member) + sizeof((api)->member))
