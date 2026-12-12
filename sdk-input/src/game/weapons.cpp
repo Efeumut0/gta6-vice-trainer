@@ -30,6 +30,10 @@ constexpr uintptr_t loadout_lookup_rva = 0x011CF810;
 constexpr uintptr_t loadout_item_entry_vtable_rva = 0x063951D0;
 constexpr uint32_t weapon_give_reason = 0x3B8F078A; // the reason the title's own pickups use
 constexpr uint32_t weapon_inventory_reason = 0xE5191663;
+// The reason a mod picked with set_weapon_source; 0 keeps weapon_inventory_reason. The title stores the
+// reason on the new item (0x142EC2410 -> item +0x160), next to the title's own reasons such as
+// "purchased" 0x05A6C39D, "given" 0x931119C0 and "awards" 0x43B7248B (reason table at 0x146394C00).
+std::atomic<uint32_t> weapon_source{0};
 constexpr uint32_t weapon_slot_none = 0xA1212100;
 constexpr uint32_t weapon_loadout_id = 0xC0FFEE01;  // not a title loadout id
 
@@ -160,7 +164,8 @@ static_assert(offsetof(weapon_inventory_request, ammo_quantity) == 0x74);
 static_assert(offsetof(weapon_inventory_request, slot_key) == 0x78);
 static_assert(sizeof(weapon_inventory_request) == 0x90);
 
-bool guarded_give_inventory_weapon(uintptr_t entity, uint32_t weapon_type, uint32_t rounds) {
+bool guarded_give_inventory_weapon(uintptr_t entity, uint32_t weapon_type, uint32_t rounds,
+    uint32_t reason = weapon_inventory_reason) {
     static constexpr std::array<uint8_t, 12> add_weapon_sig = {
         0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53};
     std::array<uint8_t, 12> bytes{};
@@ -181,6 +186,7 @@ bool guarded_give_inventory_weapon(uintptr_t entity, uint32_t weapon_type, uint3
         weapon_inventory_request request{};
         request.weapon = weapon_type;
         request.ammo_quantity = rounds;
+        request.reason = reason ? reason : weapon_inventory_reason;
         alignas(16) uint64_t callback[13]{};
         uint32_t transaction = invalid;
         title_function<add_weapon_fn>(add_weapon_rva)(inventory + 0x190, &transaction, &request, callback);
@@ -211,7 +217,8 @@ victory_game_result perform_give(uint32_t index, uint32_t rounds) {
     if (!entity) {
         return VICTORY_GAME_NO_PLAYER;
     }
-    if (guarded_give_inventory_weapon(entity, weapon_catalog[index].type, rounds)) {
+    if (guarded_give_inventory_weapon(entity, weapon_catalog[index].type, rounds,
+            weapon_source.load(std::memory_order_relaxed))) {
         return VICTORY_GAME_OK;
     }
     std::memset(&weapon_give, 0, sizeof(weapon_give));
@@ -545,6 +552,11 @@ victory_game_result VICTORY_MOD_CALL api_give_weapon(uint32_t type, uint32_t rou
     give_result.store(VICTORY_GAME_PENDING, std::memory_order_release);
     give_request.store(static_cast<uint32_t>(index) + 1, std::memory_order_release);
     return VICTORY_GAME_PENDING;
+}
+
+victory_game_result VICTORY_MOD_CALL api_set_weapon_source(uint32_t reason) {
+    weapon_source.store(reason, std::memory_order_relaxed);
+    return VICTORY_GAME_OK;
 }
 
 victory_game_result VICTORY_MOD_CALL api_give_weapon_result(uint32_t* type) {
