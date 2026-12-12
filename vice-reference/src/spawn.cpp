@@ -42,20 +42,61 @@ bool rd(uint64_t p, void* out, size_t n) {
     }
 }
 
-// The game's TLS block for this thread. VIctory moves the game's TLS slots 16 entries up: its thunk for the
-// game's gs:[0x58] adds 0x80.
-uint8_t* gameBlock() { return *reinterpret_cast<uint8_t**>(__readgsqword(0x58) + 0x80); }
+// The game's TLS block for this thread. The layer redirects the game's gs:[0x58] loads to its own TLS slot,
+// which is whatever index Windows gave the mapped image: VIctory often gets 16 (+0x80), but other slots were
+// seen under other layers (larp among them). So the slot is found: the one whose block has a script context at
+// +0x1478 whose vtable and fn[4] lie in the game image and whose fn[4] returns a program with type ranges.
+// Cached; checked again whenever the cached slot stops answering. (ViceHook 0.6, MIT.)
+int g_slot = -1;
 
-// The calling script program, as the task builder (0x192D3C0) finds it: [block + 0x1478]->vtbl[4]().
-uint64_t currentProgram() {
+bool inGame(uint64_t p) {
+    uint8_t* base = gameBase();
+    if (!base || p < reinterpret_cast<uint64_t>(base)) return false;
+    auto nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    return p < reinterpret_cast<uint64_t>(base) + nt->OptionalHeader.SizeOfImage;
+}
+
+uint8_t* blockAt(int slot) {
+    uint64_t b = 0;
+    return rd(__readgsqword(0x58) + uint64_t(slot) * 8, &b, 8) ? reinterpret_cast<uint8_t*>(b) : nullptr;
+}
+
+// The script program the task builder (0x192D3C0) would use, through slot `slot`; 0 if that slot isn't the game's.
+uint64_t programVia(int slot) {
+    uint8_t* blk = blockAt(slot);
+    uint64_t ctx = 0, vt = 0, f4 = 0;
+    if (!blk || !rd(reinterpret_cast<uint64_t>(blk) + 0x1478, &ctx, 8) || !ctx || !rd(ctx, &vt, 8) || !inGame(vt) ||
+        !rd(vt + 0x20, &f4, 8) || !inGame(f4))
+        return 0;
+    uint64_t prog = 0;
     __try {
-        auto ctx = *reinterpret_cast<uint8_t**>(gameBlock() + 0x1478);
-        if (!ctx) return 0;
-        auto fn = (*reinterpret_cast<uint64_t* (***)(void*)>(ctx))[4];
-        return reinterpret_cast<uint64_t>(fn(ctx));
+        prog = reinterpret_cast<uint64_t (*)(uint64_t)>(f4)(ctx);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
+    uint32_t count = 0;
+    uint64_t tab = 0;
+    if (!prog || !rd(prog + 0x144, &count, 4) || count == 0 || !rd(prog + 0x148, &tab, 8) || !readable(tab, 24))
+        return 0;
+    return prog;
+}
+
+// The calling script program, or 0.
+uint64_t currentProgram() {
+    if (g_slot >= 0)
+        if (uint64_t p = programVia(g_slot)) return p;
+    for (int k = 0; k < 128; ++k)
+        if (uint64_t p = programVia(k)) {
+            if (k != g_slot) vhLog("the game's TLS slot is %d", k);
+            g_slot = k;
+            return p;
+        }
+    return 0;
+}
+
+uint8_t* gameBlock() {
+    if (g_slot < 0) currentProgram();
+    return g_slot >= 0 ? blockAt(g_slot) : nullptr;
 }
 
 // This program's token for a task type: its type ranges are 24-byte entries {module, ?, first token, end}, at
@@ -98,7 +139,9 @@ DWORD engineCall(size_t rva, void* a, void* b) {
 // each slot `object | 1 << 56`.
 uint64_t resolveStrong(uint32_t handle) {
     __try {
-        auto ctx = *reinterpret_cast<uint8_t**>(gameBlock() + 0x1470);
+        uint8_t* blk = gameBlock();
+        if (!blk) return 0;
+        auto ctx = *reinterpret_cast<uint8_t**>(blk + 0x1470);
         uint64_t slots = *reinterpret_cast<uint64_t*>(ctx + 0x1610);
         uint32_t stride = *reinterpret_cast<uint32_t*>(ctx + 0x161C);
         uint64_t v = 0;

@@ -18,6 +18,7 @@ std::atomic<bool> healthAvailable{false}, staminaAvailable{false};
 #include "vehicle_access.inc"
 #include "vehicle_spawn.inc"
 #include "extras.inc"
+#include "player_model.inc"
 #include "restore_stamina.inc"
 
 namespace {
@@ -259,6 +260,7 @@ void runVitals() {
         extension::tick(ped);
         vehicle_spawn::tick(ped,
             vehicle_target::explicit_selection ? vehicle_target::selected.vehicle : Entity{});
+        player_model::tick(PLAYER::PLAYER_PED_ID());
         WAIT(0);
     }
 }

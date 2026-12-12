@@ -14,6 +14,7 @@
 #include "pad_input.h"
 #include "key_hook.h"
 #include "update_runner.h"
+#include "external_compose.h"
 
 #include <algorithm>
 #include <array>
@@ -1160,8 +1161,6 @@ struct ExternalCommand {
     std::vector<POINT> points;
 };
 
-constexpr COLORREF external_key = RGB(0, 0, 1); // drawn as nothing
-constexpr uint32_t external_key_pixel = 1;      // the same as a BGRX pixel
 
 std::vector<ExternalCommand> external_commands;
 HDC external_dc = nullptr;
@@ -1337,6 +1336,7 @@ HWND external_title_window(HWND ours, HWND foreground) {
 struct ExternalSurface {
     HBITMAP bitmap = nullptr;
     uint32_t* pixels = nullptr;
+    std::vector<uint8_t> coverage; // external_compose: how solid each pixel is
     int width = 0;
     int height = 0;
 };
@@ -1363,6 +1363,7 @@ bool external_surface_fit(ExternalSurface* surface, int width, int height) {
     }
     surface->bitmap = bitmap;
     surface->pixels = static_cast<uint32_t*>(bits);
+    surface->coverage.assign(static_cast<size_t>(width) * static_cast<size_t>(height), 0);
     surface->width = width;
     surface->height = height;
     return true;
@@ -1423,20 +1424,48 @@ uint64_t external_hash() {
     return hash;
 }
 
-void external_render(const ExternalSurface& surface, const RECT& bounds) {
+// Draws the frame's commands into bounds as premultiplied BGRA (external_compose.h). Rectangles
+// keep their alpha, so the panel can be see-through while its text and icons stay solid.
+void external_render(ExternalSurface& surface, const RECT& bounds) {
     GdiFlush();
+    const size_t stride = static_cast<size_t>(surface.width);
+    const LONG span = bounds.right - bounds.left;
     for (LONG y = bounds.top; y < bounds.bottom; ++y) {
-        uint32_t* row = surface.pixels + static_cast<size_t>(y) * surface.width;
-        std::fill(row + bounds.left, row + bounds.right, external_key_pixel);
+        const size_t at = static_cast<size_t>(y) * stride + static_cast<size_t>(bounds.left);
+        external_compose::clear(surface.pixels + at, surface.coverage.data() + at, static_cast<size_t>(span));
     }
     SetBkMode(external_dc, TRANSPARENT);
+    std::vector<uint32_t> before;
+    // Runs one GDI call and marks the pixels it changed inside box as solid.
+    const auto gdi = [&](RECT box, const auto& draw) {
+        box.left = std::clamp(box.left, bounds.left, bounds.right);
+        box.right = std::clamp(box.right, bounds.left, bounds.right);
+        box.top = std::clamp(box.top, bounds.top, bounds.bottom);
+        box.bottom = std::clamp(box.bottom, bounds.top, bounds.bottom);
+        if (box.right <= box.left || box.bottom <= box.top) {
+            return;
+        }
+        const size_t width = static_cast<size_t>(box.right - box.left);
+        before.resize(width * static_cast<size_t>(box.bottom - box.top));
+        for (LONG y = box.top; y < box.bottom; ++y) {
+            const uint32_t* row = surface.pixels + static_cast<size_t>(y) * stride + static_cast<size_t>(box.left);
+            std::copy(row, row + width, before.data() + static_cast<size_t>(y - box.top) * width);
+        }
+        draw();
+        GdiFlush();
+        for (LONG y = box.top; y < box.bottom; ++y) {
+            const size_t at = static_cast<size_t>(y) * stride + static_cast<size_t>(box.left);
+            external_compose::mark_gdi(surface.pixels + at, surface.coverage.data() + at,
+                before.data() + static_cast<size_t>(y - box.top) * width, width);
+        }
+    };
     for (const auto& command : external_commands) {
         const uint32_t red = (command.color >> 24) & 0xff;
         const uint32_t green = (command.color >> 16) & 0xff;
         const uint32_t blue = (command.color >> 8) & 0xff;
         const uint32_t alpha = command.color & 0xff;
         if (command.line) {
-            if (alpha < 24) {
+            if (alpha < 24 || command.points.empty()) {
                 continue;
             }
             LOGBRUSH brush{BS_SOLID, RGB(red, green, blue), 0};
@@ -1445,8 +1474,18 @@ void external_render(const ExternalSurface& surface, const RECT& bounds) {
             if (!pen) {
                 continue;
             }
+            const LONG pad = static_cast<LONG>(std::ceil(command.width)) + 2;
+            RECT box{LONG_MAX, LONG_MAX, LONG_MIN, LONG_MIN};
+            for (const POINT& point : command.points) {
+                box.left = std::min(box.left, point.x - pad);
+                box.top = std::min(box.top, point.y - pad);
+                box.right = std::max(box.right, point.x + pad);
+                box.bottom = std::max(box.bottom, point.y + pad);
+            }
             HGDIOBJ old = SelectObject(external_dc, pen);
-            Polyline(external_dc, command.points.data(), static_cast<int>(command.points.size()));
+            gdi(box, [&] {
+                Polyline(external_dc, command.points.data(), static_cast<int>(command.points.size()));
+            });
             SelectObject(external_dc, old);
             DeleteObject(pen);
             continue;
@@ -1457,37 +1496,31 @@ void external_render(const ExternalSurface& surface, const RECT& bounds) {
             }
             SelectObject(external_dc, external_font(command.size));
             SetTextColor(external_dc, RGB(red, green, blue));
-            TextOutW(external_dc, static_cast<int>(std::lround(command.x)), static_cast<int>(std::lround(command.y)),
-                command.string.c_str(), static_cast<int>(command.string.size()));
-            continue;
-        }
-        if (alpha == 0) {
+            const int x = static_cast<int>(std::lround(command.x));
+            const int y = static_cast<int>(std::lround(command.y));
+            SIZE extent{};
+            GetTextExtentPoint32W(external_dc, command.string.c_str(), static_cast<int>(command.string.size()), &extent);
+            gdi(RECT{x - 2, y - 2, x + extent.cx + 4, y + extent.cy + 4}, [&] {
+                TextOutW(external_dc, x, y, command.string.c_str(), static_cast<int>(command.string.size()));
+            });
             continue;
         }
         GdiFlush();
-        const LONG left = std::clamp<LONG>(static_cast<LONG>(std::floor(command.x)), 0, surface.width);
-        const LONG top = std::clamp<LONG>(static_cast<LONG>(std::floor(command.y)), 0, surface.height);
-        const LONG right = std::clamp<LONG>(static_cast<LONG>(std::ceil(command.x + command.width)), 0, surface.width);
-        const LONG bottom = std::clamp<LONG>(static_cast<LONG>(std::ceil(command.y + command.height)), 0, surface.height);
+        const LONG left = std::clamp<LONG>(static_cast<LONG>(std::floor(command.x)), bounds.left, bounds.right);
+        const LONG top = std::clamp<LONG>(static_cast<LONG>(std::floor(command.y)), bounds.top, bounds.bottom);
+        const LONG right = std::clamp<LONG>(static_cast<LONG>(std::ceil(command.x + command.width)), bounds.left, bounds.right);
+        const LONG bottom = std::clamp<LONG>(static_cast<LONG>(std::ceil(command.y + command.height)), bounds.top, bounds.bottom);
         for (LONG y = top; y < bottom; ++y) {
-            uint32_t* row = surface.pixels + static_cast<size_t>(y) * surface.width;
+            const size_t at = static_cast<size_t>(y) * stride;
             for (LONG x = left; x < right; ++x) {
-                uint32_t pixel = 0;
-                if (row[x] == external_key_pixel) {
-                    pixel = blue | (green << 8) | (red << 16);
-                } else {
-                    const uint32_t under = row[x];
-                    const uint32_t b = (blue * alpha + (under & 0xff) * (255 - alpha)) / 255;
-                    const uint32_t g = (green * alpha + ((under >> 8) & 0xff) * (255 - alpha)) / 255;
-                    const uint32_t r = (red * alpha + ((under >> 16) & 0xff) * (255 - alpha)) / 255;
-                    pixel = b | (g << 8) | (r << 16);
-                }
-                if (pixel == external_key_pixel) {
-                    pixel = 0; // black, not the key
-                }
-                row[x] = pixel;
+                external_compose::blend(surface.pixels[at + static_cast<size_t>(x)], surface.coverage[at + static_cast<size_t>(x)],
+                    command.color);
             }
         }
+    }
+    for (LONG y = bounds.top; y < bounds.bottom; ++y) {
+        const size_t at = static_cast<size_t>(y) * stride + static_cast<size_t>(bounds.left);
+        external_compose::finish(surface.pixels + at, surface.coverage.data() + at, static_cast<size_t>(span));
     }
     GdiFlush();
 }
@@ -1507,7 +1540,6 @@ void run_external_window() {
         sdk_log(VICTORY_MOD_LOG_ERROR, "External window could not be created");
         return;
     }
-    SetLayeredWindowAttributes(window, external_key, 0, LWA_COLORKEY);
     sdk_log(VICTORY_MOD_LOG_INFO, "External window mode: the menu is drawn in a window of its own");
 
     const auto helper_path = sdk_directory() / L"menu_focus.exe";
@@ -1640,17 +1672,9 @@ void run_external_window() {
         }
         focus_key_presses.fill(0);
 
+        // Menu transparency is in the panel's own colours (per-pixel alpha, external_render), so
+        // the text stays solid at every setting.
         const bool interactive=active && menu::is_open();
-        const int transparency=interactive ? menu::transparency_percent() : 0;
-        const BYTE desired_alpha=(transparency > 0 && transparency < 100)
-            ? static_cast<BYTE>(std::clamp(255 - transparency * 230 / 100, 25, 255))
-            : 255;
-        static BYTE current_alpha = 255;
-        if (desired_alpha != current_alpha) {
-            current_alpha = desired_alpha;
-            SetLayeredWindowAttributes(window, external_key, current_alpha,
-                current_alpha == 255 ? LWA_COLORKEY : (LWA_COLORKEY | LWA_ALPHA));
-        }
         if(interactive!=interactive_overlay) {
             interactive_overlay=interactive;
             auto style=GetWindowLongPtrW(window,GWL_EXSTYLE);
@@ -1682,13 +1706,18 @@ void run_external_window() {
             if (hash != last_hash || moved || !shown || external_repaint) {
                 external_repaint = false;
                 external_render(surface, bounds);
-                SetWindowPos(window, HWND_TOPMOST, place.left, place.top, place.right - place.left, place.bottom - place.top,
-                    SWP_NOACTIVATE);
-                if (HDC target = GetDC(window)) {
-                    BitBlt(target, 0, 0, place.right - place.left, place.bottom - place.top, external_dc, bounds.left,
-                        bounds.top, SRCCOPY);
-                    ReleaseDC(window, target);
+                POINT destination{place.left, place.top};
+                SIZE size{place.right - place.left, place.bottom - place.top};
+                POINT source{bounds.left, bounds.top};
+                BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+                if (!UpdateLayeredWindow(window, nullptr, &destination, &size, external_dc, &source, 0, &blend, ULW_ALPHA)) {
+                    static bool said = false;
+                    if (!said) {
+                        said = true;
+                        sdk_log(VICTORY_MOD_LOG_WARNING, "External window could not be updated (UpdateLayeredWindow)");
+                    }
                 }
+                SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 if (!shown) ShowWindow(window, SW_SHOWNOACTIVATE);
                 shown = true;
                 last_hash = hash;

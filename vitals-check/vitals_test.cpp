@@ -19,6 +19,11 @@ Ped player{1,0};
 Hash heldWeapon=42;
 bool weaponQueryWorks=true;
 int clockWrites;
+Ped partner{5,0};
+Ped deletedPed{};
+int deletes=0;
+bool inVehicle=false;
+uint64_t spawnedModel=0;
 
 void WINAPI startVitals(void*) { runVitals(); }
 void tick() { SwitchToFiber(vitalsFiber); }
@@ -34,6 +39,7 @@ void larpMouseSettings(float& sensitivity, bool& invertY) { sensitivity = 1.f; i
 VH_API void logLine(const char*) {}
 VH_API void scriptWait(DWORD) { SwitchToFiber(mainFiber); }
 VH_API BOOL nativeExists(uint64_t id) { return id!=unavailableNative; }
+VH_API BOOL spawnPed(uint64_t model, Vector3, float, Ped* out) { spawnedModel=model; *out={77,0}; return TRUE; }
 VH_API void nativeInit(uint64_t id) { nativeId=id; argc=0; }
 VH_API void nativePush64(uint64_t arg) { args[argc++]=arg; }
 VH_API uint64_t* nativeCall() {
@@ -54,6 +60,12 @@ VH_API uint64_t* nativeCall() {
         cells[0]=weaponQueryWorks;
         break;
     case 0x04D21127C5AD3A60ull: ++clockWrites; break;
+    case 0xD1F0E9882BD42914ull: cells[0]=args[0]!=0; break;                 // DOES_ENTITY_EXIST
+    case 0x622A2E49ED7C4747ull: case 0x292E82253C0F6216ull: cells[0]=1; break;  // model loaded, model is a ped
+    case 0xE2DA35F466854298ull: cells[0]=inVehicle; break;                  // IS_PED_IN_ANY_VEHICLE
+    case 0xDA47D31E9BE29968ull: cells[0]=partner.a; break;                  // VI_GET_SECONDARY_PLAYER_PED
+    case 0x0AB768C90340657Cull: player={args[1],args[2]}; cells[0]=1; break;   // CHANGE_PLAYER_TO_PED
+    case 0x066C9A3A33F10EBFull: deletedPed=*reinterpret_cast<Ped*>(args[0]); ++deletes; break;  // DELETE_PED
     }
     return cells;
 }
@@ -104,7 +116,37 @@ int main() {
     CHECK(extraControl(0,extras::Clock,0)==1);
     tick();
     CHECK(extraControl(2,0,0)==extras::Clock+1 && clockWrites==1);
+
+    // Playing as a ped model, then yourself again: the made ped is removed once you leave it.
+    uint64_t model=0;
+    const Ped madePed{77,0}, ownPed{1,0};
+    CHECK(playerModelSwap(0xABCull)==1 && playerModelSwap(0xABCull)==0);
+    tick();
+    tick();
+    CHECK(playerModelResult()==1 && spawnedModel==0xABCull && player==madePed);
+    CHECK(playerModelState(&model)==1 && model==0xABCull && deletes==0);
+    CHECK(playerModelSwap(0)==1);
+    tick();
+    CHECK(playerModelResult()==2 && player==ownPed && deletes==1 && deletedPed==madePed);
+    CHECK(playerModelState(&model)==0 && model==0);
+    // Already yourself.
+    CHECK(playerModelSwap(0)==1);
+    tick();
+    CHECK(playerModelResult()==-9);
+    // The other lead, and back: nothing is removed.
+    CHECK(playerModelSwap(1)==1);
+    tick();
+    CHECK(playerModelResult()==1 && player==partner && playerModelState(&model)==1 && model==0);
+    CHECK(playerModelSwap(0)==1);
+    tick();
+    CHECK(playerModelResult()==2 && player==ownPed && deletes==1);
+    // A model while you sit in a vehicle is refused.
+    inVehicle=true;
+    CHECK(playerModelSwap(0xABCull)==1);
+    tick();
+    CHECK(playerModelResult()==-3 && player==ownPed);
+    inVehicle=false;
     DeleteFiber(vitalsFiber);
     CHECK(ConvertFiberToThread());
-    std::puts("Vitals action, availability and weapon query checks passed");
+    std::puts("Vitals action, availability, weapon query and player model checks passed");
 }

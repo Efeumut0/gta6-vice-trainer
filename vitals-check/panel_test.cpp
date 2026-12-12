@@ -1,4 +1,5 @@
 #include "menu.cpp"
+#include "external_compose.h"
 #include <cstdlib>
 namespace host {
 static std::vector<std::string> trace_lines;
@@ -104,6 +105,41 @@ static void interactions() {
         if(!menu::search_query.empty() || !menu::search_focused)std::exit(63);
         pressedKey=VK_ESCAPE;tick();
         if(menu::search_focused)std::exit(64);
+        activeTab=0;menu::selected=0;tick();
+    }
+    {
+        // A row with a text box of its own: Ctrl+F types into it, Esc empties it, then leaves it; Ctrl+F again
+        // goes to the menu's search; a click on the box types into it too.
+        static std::string typed;
+        static int text_calls=0;
+        victory_menu_item boxed{}; boxed.struct_size=sizeof(boxed); boxed.label="Kutulu";
+        boxed.on_adjust=[](void*,int,int,int){};
+        boxed.on_text=[](void*,const char* t){typed=t;++text_calls;};
+        boxed.text_hint="Model ara";
+        boxed.visible=[](void*)->int{return activeTab==2;};
+        menu::api()->add_item(&boxed);
+        const size_t boxed_item=menu::items.size()-1;
+        if(!menu::items[boxed_item].callbacks.on_text || menu::items[boxed_item].text_hint!="Model ara" ||
+           menu::items[boxed_item].callbacks.text_hint)std::exit(81);
+        activeTab=2;tick();
+        menu::selected=21; // the category row, the 20 options, then this one (the warp row shows on tab 3 only)
+        tick();
+        if(menu::text_candidate!=boxed_item || menu::text_item!=menu::no_text_box)std::exit(82);
+        heldKey=VK_CONTROL;pressedKey='F';tick();heldKey=0;
+        if(menu::text_item!=boxed_item || menu::search_focused)std::exit(83);
+        menu::items[boxed_item].text="abcx";pressedKey=VK_BACK;tick();
+        if(typed!="abc" || text_calls!=1 || !menu::open)std::exit(84);
+        pressedKey=VK_ESCAPE;tick();
+        if(!typed.empty() || text_calls!=2 || menu::text_item!=boxed_item || !menu::open)std::exit(85);
+        pressedKey=VK_ESCAPE;tick();
+        if(menu::text_item!=menu::no_text_box || !menu::open)std::exit(86);
+        heldKey=VK_CONTROL;pressedKey='F';tick();pressedKey='F';tick();heldKey=0;
+        if(!menu::search_focused || menu::text_item!=menu::no_text_box)std::exit(87);
+        pressedKey=VK_ESCAPE;tick();
+        if(menu::search_focused)std::exit(88);
+        hit(menu::Hit::RowText,0,int(boxed_item));tick();
+        if(menu::text_item!=boxed_item)std::exit(89);
+        pressedKey=VK_ESCAPE;tick();
         activeTab=0;menu::selected=0;tick();
     }
     hit(menu::Hit::Close,0,0);tick();if(menu::open)std::exit(18);
@@ -429,6 +465,28 @@ static void preferences_interactions() {
     std::filesystem::remove(fixture);
     SetEnvironmentVariableW(L"LOCALAPPDATA",length ? previous : nullptr);
 }
+// The external window's surface: a see-through panel keeps its alpha, text drawn by GDI on it is
+// solid, and nothing drawn stays fully transparent.
+void external_compose_checks(){
+    namespace ec=external_compose;
+    uint32_t px[4];uint8_t cov[4];ec::clear(px,cov,4);
+    ec::blend(px[0],cov[0],0x10203080u);           // half see-through panel
+    ec::blend(px[1],cov[1],0x10203000u);           // fully see-through: still takes clicks
+    ec::blend(px[2],cov[2],0x112630FFu);           // solid panel...
+    ec::blend(px[2],cov[2],0xFFFFFF80u);           // ...with a half highlight over it
+    uint32_t before[4];for(int i=0;i<4;++i)before[i]=px[i];
+    px[0]=0x00F0F0F0u;                             // GDI text over the half panel (high byte cleared)
+    ec::mark_gdi(px,cov,before,4);
+    const uint8_t c0=cov[0],c1=cov[1],c2=cov[2],c3=cov[3];
+    ec::finish(px,cov,4);
+    if(c0!=255 || px[0]!=0xFFF0F0F0u) std::exit(90);
+    if(c1!=1 || (px[1]>>24)!=1) std::exit(91);
+    if(c2!=255 || px[2]!=0xFF889398u) std::exit(92);
+    if(c3!=0 || px[3]!=0) std::exit(93);
+    uint32_t half=0xFF000000u;uint8_t hc=0;ec::blend(half,hc,0x10203080u);
+    ec::finish(&half,&hc,1);
+    if(half!=((128u<<24)|(8u<<16)|(16u<<8)|24u)) std::exit(94);
+}
 int main(){
 for(int i=0;i<38;++i){menu::Item item{};item.label="Item "+std::to_string(i);item.owner_name="CHEAT MENU";menu::items.push_back(item);}
 std::vector<menu::Row> rows(38);for(size_t i=0;i<rows.size();++i){rows[i].item=i;strcpy_s(rows[i].value,"ON");}
@@ -451,4 +509,5 @@ interactions();puts("Tabs, arrows, row actions, wheel, close, drag and reopen pa
 search_interactions();puts("Search list, duplicate rows, page reveal, place answers and icons passed");
 preferences_interactions();puts("Language, shortcut capture, duplicate prevention, remapping and persistence passed");
 puts("Update notices and installed version transition passed");
+external_compose_checks();puts("See-through panel with solid text passed");
 puts("456 panel selections and six full-length selected values passed");}

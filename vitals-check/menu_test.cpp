@@ -141,8 +141,9 @@ int wmain(int argc,wchar_t** argv){
     require(std::string(value)=="<  Adı bilinmeyen silah (12345678)  (1/1)  >");
     catalogName="Shotgun";
     auto& cat=find("Kategori");
-    // Movement, Vehicle, Player and World also list their home rows; Player adds the weapon class rows.
-    for(int count:{13,19,25,15}){
+    // Movement, Vehicle, Player and World also list their home rows; Player adds the weapon class rows
+    // (the model rows need PlayerVitals, which this test has not loaded).
+    for(int count:{13,19,26,15}){
         cat.on_activate(cat.user);
         int shown=0;for(const auto& r:rows)if(r.visible && r.visible(r.user))++shown;
         require(shown==count);
@@ -314,7 +315,7 @@ int wmain(int argc,wchar_t** argv){
     require(message=="Odak yenileme bu oturumda hazır değil");
     // Every row has a shortcut id except the category strip and the copies of home rows on their pages.
     const auto copies=std::count_if(rows.begin(),rows.end(),[](const victory_menu_item& r){return !r.binding_id;});
-    require(copies==1+22);
+    require(copies==1+23);
     const auto row_count=rows.size();
     const auto shortcut_count=binding_ids.size();
     require(shortcut_count==row_count-copies);

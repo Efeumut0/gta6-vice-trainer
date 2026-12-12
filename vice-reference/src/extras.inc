@@ -68,6 +68,9 @@ ULONGLONG noclipLastTick = 0;
 vehicle_target::Target nitroTarget{};
 struct ShotProbe { int handle = 0; uint32_t frames = 0; Ped ped{}; } shotProbe{};
 ULONGLONG lastShotProbeAt = 0;
+// Rapid fire: when the game last fired one of the player's shots, and when we last added one.
+ULONGLONG rapidLastGameShot = 0, rapidLastShot = 0;
+std::atomic<uint32_t> rapidShots{0};
 std::atomic<bool> releaseRun{false};
 
 void releaseNoclip() {
@@ -587,6 +590,13 @@ int apply(Id id,int opt,Ped p) {
                     !nativeExists(0xF47CF152597E83EEull) || !nativeExists(0xD225B15A307E896Eull) ||
                     !nativeExists(0x742054EA53D89812ull))) return -6;
         break;
+    case RapidFire:
+        if (opt && (!nativeExists(0x389F90D37989AB34ull) || !nativeExists(0x32F80E5ECB9E97D7ull) ||
+                    !nativeExists(0x465FE2ABC5781BB4ull) || !nativeExists(0xB41E31626C906982ull) ||
+                    !nativeExists(0x26A8372BB81C7A4Full) || !nativeExists(0xF467A691A6ACDFDFull) ||
+                    !nativeExists(0xA7D6A859FDAD2D4Aull) || !nativeExists(0x6C660BB25792A0F9ull) ||
+                    !nativeExists(0xE2DA35F466854298ull))) return -6;
+        break;
     case Noclip:
         if (!opt) {
             releaseNoclip();
@@ -1092,8 +1102,47 @@ void tickPlaceMove(Ped p) {
     if (job.frames >= placeWaitFrames) finishPlaceMove(job.hold, 2);
 }
 
+// Rapid fire. The game's own wait between shots is not the limit (clearing the weapon's next-shot time
+// changed nothing in game), so while the fire button is held the script fires one more bullet of the
+// player's current weapon each tick, from just in front of the player along the camera's aim, with
+// SHOOT_SINGLE_BULLET_BETWEEN_COORDS (12 cells: two vectors, damage, a flag, the weapon, the owner,
+// a flag, speed, a flag; the layout scripthook-vi's table and ours both give). The owner is the player,
+// so hits count as the player's. Held means: the left mouse button is down while the game is in front,
+// and the player is free aiming or the game fired one of the player's shots in the last 400 ms (so a
+// click on the trainer menu or a melee swing fires nothing).
+constexpr int rapidDamage = 60;
+constexpr ULONGLONG rapidHoldMs = 400, rapidIntervalMs = 45;
+void tickRapidFire(Ped p) {
+    if (!activeOptions[RapidFire] || !p.valid()) return;
+    const ULONGLONG now = GetTickCount64();
+    const auto before = nativeFailureCount();
+    if (PED::IS_PED_SHOOTING(p)) rapidLastGameShot = now;
+    if (!keyHeld(VK_LBUTTON) || now - rapidLastShot < rapidIntervalMs) return;
+    if (PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE)) return;
+    const bool aiming = PLAYER::IS_PLAYER_FREE_AIMING(PLAYER::GET_PLAYER_INDEX());
+    if (!aiming && now - rapidLastGameShot > rapidHoldMs) return;
+    Hash weapon = 0;
+    if (!WEAPON::GET_CURRENT_PED_WEAPON(p, reinterpret_cast<Any>(&weapon), 0, FALSE) || !weapon) return;
+    const Vector3 cam = CAM::GET_GAMEPLAY_CAM_COORD();
+    const Vector3 pedPos = ENTITY::GET_ENTITY_COORDS(p, TRUE);
+    float pitch = 0.f, yaw = 0.f;
+    if (nativeFailureCount() != before || !cameraRotation(pitch, yaw) || !finitePosition(cam) ||
+        !finitePosition(pedPos)) return;
+    const float cx = std::cos(pitch);
+    const Vector3 dir{-std::sin(yaw) * cx, std::cos(yaw) * cx, std::sin(pitch), 0.f};
+    // Start a little past the player's point on the aim line, so the bullet clears the player's body.
+    const float pedProj = (pedPos.x - cam.x) * dir.x + (pedPos.y - cam.y) * dir.y + (pedPos.z - cam.z) * dir.z;
+    const float startDist = std::clamp(pedProj + 0.8f, 1.0f, 14.0f);
+    const Vector3 from{cam.x + dir.x * startDist, cam.y + dir.y * startDist, cam.z + dir.z * startDist, 0.f};
+    const Vector3 to{cam.x + dir.x * 300.f, cam.y + dir.y * 300.f, cam.z + dir.z * 300.f, 0.f};
+    MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(from, to, rapidDamage, TRUE, weapon, p, FALSE, -1.0f, FALSE);
+    if (nativeFailureCount() != before) return;
+    rapidLastShot = now;
+    rapidShots.fetch_add(1, std::memory_order_relaxed);
+}
 void tick(Ped p) {
     vehicle_target::drain(GetTickCount64());
+    tickRapidFire(p);
     tickVehicleMove(p);
     tickRevealMap();
     tickDiscoverPlaces(p);

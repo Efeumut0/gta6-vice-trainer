@@ -8,6 +8,7 @@
 #include "weapon_classes.h"
 #include "extras_catalog.h"
 #include "places_catalog.h"
+#include "ped_catalog.h"
 
 #include <algorithm>
 #include <array>
@@ -1709,6 +1710,8 @@ constexpr row rows[] = {
         nullptr, nullptr},
     {"Sınırsız mermi", "Yalnızca senin silahlarının mermisi azalmaz.", ammo_activate, nullptr,
         ammo_value, nullptr, nullptr},
+    {"Hızlı atış", extras::features[extras::RapidFire].description,
+        extra_row_apply<extras::RapidFire>, nullptr, extra_row_value<extras::RapidFire>, nullptr, nullptr},
     {"Diğer silahları etkisiz bırak",
         "Diğer karakterlerin silahları bir atıştan sonra boşalır. Şarjör değiştirseler de ateş edemezler.",
         jam_activate, nullptr, jam_value, nullptr, nullptr},
@@ -1737,7 +1740,7 @@ constexpr row rows[] = {
 constexpr const char* page_names[] = {"Ana menü", "Hareket", "Araç", "Oyuncu", "Dünya", "Ayarlar"};
 constexpr const char* home_binding_ids[]={
     "action.heal","action.restore_stamina","action.refill_focus","action.focus_lock","action.stamina_lock",
-    "action.waypoint","action.god","action.ammo","action.jam","action.explosive_ammo","action.one_shot_kill",
+    "action.waypoint","action.god","action.ammo","action.rapid_fire","action.jam","action.explosive_ammo","action.one_shot_kill",
     "action.wanted_mode","action.money","action.bank","action.stash",
     "action.give_weapon","action.give_item","action.give_equipment","action.save_position",
     "action.load_position","action.undo_teleport","action.skyfall","action.set_time",
@@ -1747,7 +1750,7 @@ static_assert(std::size(home_binding_ids)==std::size(rows));
 // weapon list is replaced there by the class rows.
 constexpr int home_row_pages[]={
     extras::Player,extras::Player,extras::Player,extras::Player,extras::Player,
-    extras::Movement,extras::Player,extras::Player,extras::Player,extras::Player,extras::Player,
+    extras::Movement,extras::Player,extras::Player,extras::Player,extras::Player,extras::Player,extras::Player,
     extras::Player,extras::Player,extras::Player,extras::Player,
     -1,extras::Player,extras::Player,extras::Movement,
     extras::Movement,extras::Movement,extras::Movement,extras::World,
@@ -1760,6 +1763,210 @@ int VICTORY_MOD_CALL category_visible(void* u){
     return current_page==c.page && (!c.entry->visible || c.entry->visible(nullptr));
 }
 int VICTORY_MOD_CALL player_page_visible(void*){ return current_page==extras::Player; }
+
+// Player > Model: play as another character. A ped of the chosen model is made beside you and you take it over
+// (PlayerVitals playerModelSwap); "Kendime dön" takes your own ped back. The row's own text box filters every
+// category; the list is not a search source, so the header search never shows the 1000+ models.
+int ped_category = 0;   // 0: every category, then ped_catalog::kCategoryNames
+int ped_index = 0;      // in the current list
+std::string ped_filter; // typed into the Model row's text box
+bool ped_swap_pending = false;
+float ped_swap_wait = 0.0f;
+
+int ped_swap(uint64_t key) {
+    static auto fn = vitals_export<int (*)(uint64_t)>("playerModelSwap");
+    return fn ? fn(key) : -1;
+}
+int ped_swap_result() {
+    static auto fn = vitals_export<int (*)()>("playerModelResult");
+    return fn ? fn() : 0;
+}
+int ped_swap_state(uint64_t* model) {
+    static auto fn = vitals_export<int (*)(uint64_t*)>("playerModelState");
+    if (model) *model = 0;
+    return fn ? fn(model) : 0;
+}
+bool ped_swap_available() { return vitals_export<int (*)(uint64_t)>("playerModelSwap") != nullptr; }
+
+char ascii_lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
+
+// Every word of the filter (spaces apart; '_' counts as a space) is in the model name.
+bool ped_matches(const char* name, const std::string& filter) {
+    std::string hay(name);
+    for (char& c : hay) c = c == '_' ? ' ' : ascii_lower(c);
+    size_t at = 0;
+    while (at < filter.size()) {
+        while (at < filter.size() && (filter[at] == ' ' || filter[at] == '_')) ++at;
+        size_t end = at;
+        while (end < filter.size() && filter[end] != ' ' && filter[end] != '_') ++end;
+        if (end > at) {
+            std::string word = filter.substr(at, end - at);
+            for (char& c : word) c = ascii_lower(c);
+            if (hay.find(word) == std::string::npos) return false;
+        }
+        at = end;
+    }
+    return true;
+}
+
+bool ped_filter_active() {
+    for (char c : ped_filter) if (c != ' ' && c != '_') return true;
+    return false;
+}
+
+// The models the Model row steps through now: the filter's matches across every category, or the category's.
+const std::vector<int>& ped_list() {
+    static std::vector<int> list;
+    static std::string built_filter = "\x01";
+    static int built_category = -1;
+    if (built_filter == ped_filter && built_category == ped_category) return list;
+    built_filter = ped_filter;
+    built_category = ped_category;
+    list.clear();
+    const bool filtering = ped_filter_active();
+    for (int i = 0; i < ped_catalog::kModelCount; ++i) {
+        const auto& m = ped_catalog::kModels[i];
+        if (filtering ? ped_matches(m.name, ped_filter) : (ped_category == 0 || m.category + 1 == ped_category))
+            list.push_back(i);
+    }
+    return list;
+}
+
+const ped_catalog::Model* ped_selected(int* position = nullptr, int* count = nullptr) {
+    const auto& list = ped_list();
+    const int n = static_cast<int>(list.size());
+    if (count) *count = n;
+    if (!n) return nullptr;
+    ped_index = (ped_index % n + n) % n;
+    if (position) *position = ped_index;
+    return &ped_catalog::kModels[list[ped_index]];
+}
+
+// "a_f_m_aa_corporate_formal" reads "a f m aa corporate formal" in the row.
+void ped_display(const char* name, char* out, size_t size) {
+    size_t i = 0;
+    for (; name[i] && i + 1 < size; ++i) out[i] = name[i] == '_' ? ' ' : name[i];
+    out[i] = 0;
+}
+
+const char* ped_category_name(int category) {
+    return category <= 0 ? local_text("Tümü") : local_text(ped_catalog::kCategoryNames[category - 1]);
+}
+
+int VICTORY_MOD_CALL ped_rows_visible(void*) { return current_page == extras::Player && ped_swap_available(); }
+int VICTORY_MOD_CALL ped_back_visible(void*) {
+    return current_page == extras::Player && ped_swap_available() && (ped_swap_state(nullptr) & 1);
+}
+
+void VICTORY_MOD_CALL ped_category_adjust(void*, int direction, int, int) {
+    const int count = ped_catalog::kCategoryCount + 1;
+    ped_category = (ped_category + count + (direction > 0 ? 1 : count - 1)) % count;
+    ped_index = 0;
+}
+
+void VICTORY_MOD_CALL ped_category_value(void*, char* out, size_t size) {
+    if (ped_filter_active()) {
+        local_format(out, size, "arama: %s", ped_filter.c_str());
+        return;
+    }
+    local_format(out, size, "<  %s  (%d/%d)  >", ped_category_name(ped_category), ped_category + 1,
+                 ped_catalog::kCategoryCount + 1);
+}
+
+void VICTORY_MOD_CALL ped_adjust(void*, int direction, int large, int) {
+    int count = 0;
+    if (!ped_selected(nullptr, &count)) return;
+    const int step = (std::min)(large ? 10 : 1, count);
+    ped_index = (ped_index % count + count + (direction > 0 ? step : count - step)) % count;
+}
+
+void VICTORY_MOD_CALL ped_value(void*, char* out, size_t size) {
+    const auto* model = ped_selected();
+    if (!model) {
+        local_format(out, size, "eşleşen model yok");
+        return;
+    }
+    char name[96];
+    ped_display(model->name, name, sizeof(name));
+    std::snprintf(out, size, "<  %s  >", name);
+}
+
+const char* VICTORY_MOD_CALL ped_describe(void*) {
+    static char text[220];
+    int position = 0, count = 0;
+    const auto* model = ped_selected(&position, &count);
+    if (!model) {
+        local_format(text, sizeof(text), "Aramaya uyan model yok. Esc ile aramayı temizle.");
+        return text;
+    }
+    local_format(text, sizeof(text), "%s · %d/%d · Enter ile bu karaktere geçersin. Yaya iken çalışır.",
+                 local_text(ped_catalog::kCategoryNames[model->category]), position + 1, count);
+    return text;
+}
+
+void VICTORY_MOD_CALL ped_text(void*, const char* utf8) {
+    ped_filter = utf8 ? utf8 : "";
+    ped_index = 0;
+}
+
+void ped_start(uint64_t key, const char* what) {
+    if (ped_swap_pending) {
+        set_status(VICTORY_MENU_INFO, "Önceki işlem sürüyor");
+        return;
+    }
+    const int queued = ped_swap(key);
+    if (queued < 0) {
+        set_status(VICTORY_MENU_BAD, "Karakter değiştirme için PlayerVitals.dll gerekiyor");
+        return;
+    }
+    if (!queued) {
+        set_status(VICTORY_MENU_INFO, "Karakter hazır değil veya önceki işlem sürüyor");
+        return;
+    }
+    ped_swap_pending = true;
+    ped_swap_wait = 0.0f;
+    set_status(VICTORY_MENU_INFO, "%s", what);
+}
+
+void VICTORY_MOD_CALL ped_activate(void*) {
+    const auto* model = ped_selected();
+    if (!model) {
+        set_status(VICTORY_MENU_BAD, "Aramaya uyan model yok");
+        return;
+    }
+    ped_start(model->key, "Karakter yükleniyor...");
+}
+
+void VICTORY_MOD_CALL ped_back_activate(void*) { ped_start(0, "Kendi karakterine dönülüyor..."); }
+
+void poll_ped_swap(float delta) {
+    if (!ped_swap_pending) return;
+    ped_swap_wait += delta;
+    const int done = ped_swap_result();
+    if (!done) {
+        if (ped_swap_wait > 15.0f) {
+            ped_swap_pending = false;
+            set_status(VICTORY_MENU_BAD, "Karakter değişimi yanıt vermedi");
+        }
+        return;
+    }
+    ped_swap_pending = false;
+    switch (done) {
+    case 1: set_status(VICTORY_MENU_GOOD, "Karakter değiştirildi"); break;
+    case 2: set_status(VICTORY_MENU_GOOD, "Kendi karakterine dönüldü"); break;
+    case -2: set_status(VICTORY_MENU_BAD, "Ara sahne, karartma veya karakter geçişi sırasında olmaz"); break;
+    case -3: set_status(VICTORY_MENU_BAD, "Önce araçtan in"); break;
+    case -4: set_status(VICTORY_MENU_BAD, "Model 5 saniyede yüklenmedi"); break;
+    case -5: set_status(VICTORY_MENU_BAD, "Bu model bir karakter değil"); break;
+    case -6: set_status(VICTORY_MENU_BAD, "Karakter oluşturulamadı"); break;
+    case -7: set_status(VICTORY_MENU_BAD, "Oyun karakter değişimini kabul etmedi"); break;
+    case -8: set_status(VICTORY_MENU_BAD, "Kendi karakterin artık yok"); break;
+    case -9: set_status(VICTORY_MENU_INFO, "Zaten kendi karakterindesin"); break;
+    case -10: set_status(VICTORY_MENU_BAD, "Bu oyun sürümünde karakter değişimi yok"); break;
+    default: set_status(VICTORY_MENU_BAD, "Karakter değiştirilemedi"); break;
+    }
+}
+
 std::array<ExtraRow, extras::Count> extra_rows{};
 int pending_extra = -1;
 int extra_control(int operation, int id=0, int option=0) {
@@ -2067,7 +2274,7 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
         item.section = page_names[home_row_pages[index]];
         item.user = &category_rows[index];
         menu->add_item(&item);
-        if (index==14) { // after the stash row: weapons by class
+        if (entry.on_activate==stash_activate) { // after the stash row: weapons by class
             victory_menu_item cls{}; cls.struct_size=sizeof(cls);
             cls.label="Silah sınıfı";
             cls.description="Verilecek silah listesini sınıfa göre filtreler.";

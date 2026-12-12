@@ -27,6 +27,8 @@ struct Item {
     std::string description;
     std::string binding_id;
     std::string section; // the row's page, shown beside it in search results
+    std::string text;      // the row's own text box (callbacks.on_text), kept while the menu runs
+    std::string text_hint;
     victory_menu_item callbacks{};
 };
 
@@ -49,6 +51,11 @@ std::vector<Notice> notices;
 std::string search_query;
 bool search_focused = false;
 float search_blink = 0.0f;
+// A row's own text box (victory_menu_item.on_text): the item typed into, or npos.
+constexpr size_t no_text_box = static_cast<size_t>(-1);
+size_t text_item = no_text_box;
+size_t text_candidate = no_text_box; // the selected row when it has a box: what Ctrl+F types into
+float text_blink = 0.0f;
 // Mods' own search answers (the trainer's places), listed under the matching rows.
 struct SearchSource {
     void* owner = nullptr;
@@ -98,7 +105,7 @@ Repeat horizontal, vertical;
 struct Hit {
     float x, y, w, h;
     size_t item;
-    enum Kind { Activate, Adjust, Tab, Close, Drag, Search, Suggest, Dropdown } kind;
+    enum Kind { Activate, Adjust, Tab, Close, Drag, Search, Suggest, Dropdown, RowText } kind;
     int argument;
     bool contains(float px, float py) const {
         return px >= x && py >= y && px < x+w && py < y+h;
@@ -438,7 +445,7 @@ float text_width(const victory_mod_frame* frame, float size, const char* text) {
 }
 
 // Calls into a mod. A fault drops everything that mod added instead of being hit again.
-enum class call { activate, adjust, value, describe, visible, info, find, pick };
+enum class call { activate, adjust, value, describe, visible, info, find, pick, text };
 
 struct call_arguments {
     int direction = 0;
@@ -483,6 +490,9 @@ bool guarded_call(call kind, const victory_menu_item* callbacks, void* user, cal
             break;
         case call::pick:
             arguments->source->activate(user, arguments->id);
+            break;
+        case call::text:
+            callbacks->on_text(user, arguments->query);
             break;
         }
         return true;
@@ -625,9 +635,12 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
         }
     }
     const float line_height=value_size+5;
-    const size_t line_limit=static_cast<size_t>((std::max)(0.f,std::floor((height-fixed-step-12)/line_height)));
+    // The selected row's own text box goes under it.
+    const bool text_box=selected>=begin && items[current.item].callbacks.on_text!=nullptr;
+    const float text_box_height=text_box ? (spacious ? 34.f : 26.f) : 0.f;
+    const size_t line_limit=static_cast<size_t>((std::max)(0.f,std::floor((height-fixed-step-12-text_box_height)/line_height)));
     if(lines.size()>line_limit) lines.resize(line_limit);
-    const float extra = line_height*lines.size();
+    const float extra = line_height*lines.size()+text_box_height;
     const size_t capacity = static_cast<size_t>(std::clamp(std::floor((height-fixed-extra-12.f)/step),1.f,12.f));
     const size_t count = (std::min)(capacity, rows.size()-begin);
     const size_t max_first = rows.size() > count ? rows.size() - count : begin;
@@ -782,8 +795,35 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
                 const float lw=text_width(frame,value_size,lines[n].c_str());
                 draw_text(frame,valueRight-lw,y+rowGap/2+step+n*line_height,value_size,lagoon,lines[n].c_str());
             }
-            y+=extra;
         }
+        if(mark && text_box) {
+            const Item& owner_item=items[rows[i].item];
+            const bool focused=text_item==rows[i].item;
+            const float bx=x+4, bw=right-x-8, bh=text_box_height-8;
+            const float by=y+rowGap/2+step+lines.size()*line_height;
+            const Hit box{bx,by,bw,bh,rows[i].item,Hit::RowText,0};
+            targets.push_back(box);
+            const bool hot=focused || box.contains(pointer_x,pointer_y);
+            frame->draw_rect(bx,by,bw,bh,with_opacity(hot ? 0x0E2029FF : 0x112630FF,(std::max)(opacity,60)));
+            frame->draw_rect(bx,by+bh-(focused ? 2.f : 1.f),bw,focused ? 2.f : 1.f,focused ? lagoon : 0x78D5CC66);
+            const float ts=spacious ? 16.f : 13.f;
+            const float tx=bx+10, ty=by+(bh-ts)/2-1;
+            if(owner_item.text.empty() && !focused) {
+                const char* hint=owner_item.text_hint.empty() ? translate("Ara") : translate(owner_item.text_hint.c_str());
+                draw_text(frame,tx,ty,ts,0x9FB4BAFF,fit(std::string(hint)+"  (Ctrl+F)",ts,bw-20).c_str());
+            } else {
+                std::string shown=owner_item.text;
+                while(!shown.empty() && text_width(frame,ts,shown.c_str())>bw-28) {
+                    size_t cut=1;
+                    while(cut<shown.size() && (static_cast<unsigned char>(shown[cut])&0xc0)==0x80) ++cut;
+                    shown.erase(0,cut);
+                }
+                draw_text(frame,tx,ty,ts,shell,shown.c_str());
+                if(focused && text_blink<0.55f)
+                    frame->draw_rect(tx+text_width(frame,ts,shown.c_str())+2,ty+1,2,ts,lagoon);
+            }
+        }
+        if(mark) y+=extra;
         y+=rowPitch;
     }
     if(count && count < rows.size()-begin) {
@@ -931,6 +971,8 @@ int VICTORY_MOD_CALL api_add_item(const victory_menu_item* item) {
     added.description = added.callbacks.description ? added.callbacks.description : "";
     added.binding_id = added.callbacks.binding_id ? added.callbacks.binding_id : "";
     added.section = added.callbacks.section ? added.callbacks.section : "";
+    added.text_hint = added.callbacks.text_hint ? added.callbacks.text_hint : "";
+    added.callbacks.text_hint = nullptr;
     added.callbacks.section = nullptr;
     added.callbacks.label = nullptr; // the copies above are the ones used
     added.callbacks.description = nullptr;
@@ -1259,6 +1301,7 @@ void set_current(void* owner, const char* name) {
 }
 
 void remove_owner(void* owner) {
+    text_item=text_candidate=no_text_box; // item indexes move
     std::erase_if(items, [owner](const Item& item) { return item.owner == owner; });
     std::erase_if(setting_rows,[owner](const SettingRow& row){return row.owner==owner;});
     capture_binding.clear();
@@ -1351,7 +1394,7 @@ void frame(const victory_mod_frame* frame) {
     if(capturing) capture_key(frame);
     // While the search box has focus, a control on a typing key (Q, E...) types instead.
     const auto pressed=[&](ControlIndex key){
-        return !capturing && !(open && search_focused && types_text(base_key(preferences.key(key)))) &&
+        return !capturing && !(open && (search_focused || text_item!=no_text_box) && types_text(base_key(preferences.key(key)))) &&
             key_combo_pressed(frame,preferences.key(key),false);
     };
     bool trace_selection=false;
@@ -1366,6 +1409,7 @@ void frame(const victory_mod_frame* frame) {
         capture_binding.clear();
         search_query.clear();
         search_focused=false;
+        text_item=no_text_box;
         reset_interaction();
     };
     if (pressed(Toggle) || (!capturing && frame->key_down(VK_CONTROL) && frame->key_pressed(VK_F5))) {
@@ -1391,7 +1435,7 @@ void frame(const victory_mod_frame* frame) {
         }
     }
     faulted_owner = nullptr;
-    if(!capturing && (!open || (!settings_visible() && !search_focused))) {
+    if(!capturing && (!open || (!settings_visible() && !search_focused && text_item==no_text_box))) {
         std::vector<std::pair<void*,victory_menu_item>> triggered;
         for(const auto& item : items) {
             if(item.binding_id.empty() || !item.callbacks.on_activate) continue;
@@ -1433,9 +1477,36 @@ void frame(const victory_mod_frame* frame) {
     }
 
     bool search_changed=false;
+    bool text_changed=false;
+    text_blink+=frame->delta_seconds;
+    if(text_blink>=1.1f) text_blink=0.0f;
     if(!capturing && frame->key_down(VK_CONTROL) && frame->key_pressed('F')) {
-        search_focused=true;
-        search_blink=0.0f;
+        // On a row with a text box of its own, Ctrl+F types into that box; again, into the menu's search.
+        if(text_candidate<items.size() && text_item!=text_candidate && !search_focused) {
+            text_item=text_candidate;
+            text_blink=0.0f;
+        } else {
+            text_item=no_text_box;
+            search_focused=true;
+            search_blink=0.0f;
+        }
+    } else if(!capturing && text_item<items.size() && !search_focused) {
+        std::string& text=items[text_item].text;
+        if(frame->key_pressed(VK_ESCAPE)) {
+            if(text.empty()) text_item=no_text_box;
+            else { text.clear(); text_changed=true; }
+        } else if(frame->key_pressed(VK_BACK)) {
+            if(!text.empty()) {
+                size_t cut=text.size()-1;
+                while(cut && (static_cast<unsigned char>(text[cut])&0xc0)==0x80) --cut;
+                text.resize(cut);
+                text_changed=true;
+            }
+        } else if(const auto typed=typed_text(frame); !typed.empty() && text.size()+typed.size()<=40) {
+            text+=typed;
+            text_changed=true;
+        }
+        if(text_changed) text_blink=0.0f;
     } else if(!capturing && search_focused) {
         if(frame->key_pressed(VK_ESCAPE)) {
             if(search_query.empty()) search_focused=false;
@@ -1477,6 +1548,19 @@ void frame(const victory_mod_frame* frame) {
         }
     };
     collect_rows();
+    if(search_focused) text_item=no_text_box;
+    // The box typed into belongs to the selected row; it is left when that row goes away.
+    if(text_item!=no_text_box && (selected>=rows.size() || rows[selected].item!=text_item)) text_item=no_text_box;
+    if(text_changed && text_item<items.size() && !faulted_owner) {
+        const Item& typed_item=items[text_item];
+        const victory_menu_item callbacks=typed_item.callbacks;
+        const std::string text=typed_item.text;
+        call_arguments arguments;
+        arguments.query=text.c_str();
+        host::trace("event=row_text label="+std::string(translate(typed_item.label.c_str()))+" length="+std::to_string(text.size()));
+        call_mod(typed_item.owner,call::text,&callbacks,callbacks.user,&arguments);
+        if(!faulted_owner && generation==seen) collect_rows();
+    }
 
     // The search list. Rows that are one feature shown on two pages (the home page and its own
     // category) are listed once, as the last one added: the category's.
@@ -1694,6 +1778,18 @@ void frame(const victory_mod_frame* frame) {
                     step=0;
                     search_focused=true;
                     search_blink=0.0f;
+                    text_item=no_text_box;
+                    break;
+                }
+                if(h->kind==Hit::RowText) {
+                    auto row=std::find_if(rows.begin(),rows.end(),[&](const Row& r){return r.item==h->item;});
+                    step=0;
+                    if(row!=rows.end()) {
+                        selected=static_cast<size_t>(row-rows.begin());
+                        text_item=h->item;
+                        search_focused=false;
+                        text_blink=0.0f;
+                    }
                     break;
                 }
                 if(h->kind==Hit::Drag) {
@@ -1726,7 +1822,7 @@ void frame(const victory_mod_frame* frame) {
         if (step>0) {
             selected = (selected + 1) % rows.size();
         }
-        if (selected != previous_selection) clear_status();
+        if (selected != previous_selection) { clear_status(); text_item=no_text_box; }
         if (step || selected!=previous_selection) {
             trace_selection=true;
             host::trace("event=navigate input="+std::string(step ? "keyboard" : "mouse")+
@@ -1758,6 +1854,7 @@ void frame(const victory_mod_frame* frame) {
             call_mod(owner, call::adjust, &chosen, chosen.user, &arguments);
         }
         if (activate_selected && chosen.on_activate && !faulted_owner) {
+            text_item=no_text_box;
             call_mod(owner, call::activate, &chosen, chosen.user, nullptr);
         }
         if(chosen.tab_count && (direction || activate_selected)) {
@@ -1765,6 +1862,9 @@ void frame(const victory_mod_frame* frame) {
             if (!faulted_owner && generation==seen) collect_rows();
         }
     }
+
+    text_candidate=selected<rows.size() && items[rows[selected].item].callbacks.on_text ? rows[selected].item : no_text_box;
+    if(text_item!=no_text_box && text_item!=text_candidate) text_item=no_text_box;
 
     // Texts, asked after the keys so the frame shows what they changed.
     static std::vector<std::string> info_lines;

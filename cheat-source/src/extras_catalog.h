@@ -11,7 +11,7 @@ inline constexpr int discover_place_count = 1410; // vice-reference/src/discover
 inline constexpr int set_speed = 7; // extraControl: id 0 noclip, 1 free cam; option metres per second
 inline constexpr int take_wheel = 8; // extraControl: mouse wheel notches since the last call, up positive
 inline constexpr int tagged_results = 5, submit_action = 6, toggle_at_execution = 15;
-enum Id { Jump, Run, Launch, Step, Partner, Bring, Repair, Wash, Tyres, Flip, Boost, Stop, CarJump, Doors, Engine, Headlights, AutoRepair, Nearest, Kit, Stars, AllVitals, Clock, ShiftClock, FreezeClock, Slow, Weather, Gravity, Traffic, Peds, Scatter, Radio, Camera, Effects, RemoveTracker, DisableAlarm, Refuel, Nitro, ExplosiveAmmo, OneShotKill, Noclip, SelectVehicleTarget, ClearVehicleTarget, Freecam, FreecamTeleport, NoRagdoll, Relationship, CriminalRecord, RevealMap, DiscoverPlaces, Count };
+enum Id { Jump, Run, Launch, Step, Partner, Bring, Repair, Wash, Tyres, Flip, Boost, Stop, CarJump, Doors, Engine, Headlights, AutoRepair, Nearest, Kit, Stars, AllVitals, Clock, ShiftClock, FreezeClock, Slow, Weather, Gravity, Traffic, Peds, Scatter, Radio, Camera, Effects, RemoveTracker, DisableAlarm, Refuel, Nitro, ExplosiveAmmo, OneShotKill, Noclip, SelectVehicleTarget, ClearVehicleTarget, Freecam, FreecamTeleport, NoRagdoll, Relationship, CriminalRecord, RevealMap, DiscoverPlaces, RapidFire, Count };
 struct Feature { Page page; const char* label; const char* description; const char* choices[13]; int count; bool toggle; };
 inline constexpr Feature features[] = {
     {Movement, "Süper zıplama", "Yaya durumdayken her zıplamaya bir kez güç katar.", {"Kapalı", "Açık"}, 2, true},
@@ -63,6 +63,7 @@ inline constexpr Feature features[] = {
     {Player, "Suç sicili seviyesi", "Oynadığın karakterin suç sicilini bir kademe artırır veya azaltır (0-3).", {"Artır", "Azalt"}, 2, false},
     {World, "Harita sisini kaldır", "Duraklatma haritasındaki sisin tamamını kaldırır; dükkanları ve yerleri keşfetmez. Kayda yazılır ve geri alınamaz; onay için iki kez bas.", {}, 0, false},
     {World, "Yerleri keşfet", "Haritadaki dükkanları ve yerleri keşfetmek için karakteri sırayla hepsinin yanına ışınlar, bitince başladığın yere döndürür. Duraklatma menüsünde bekler; çalışırken iki kez basınca iptal olur.", {}, 0, false},
+    {Home, "Hızlı atış", "Ateş tuşunu basılı tuttukça silahın seri ateş eder: tabanca ve keskin nişancı tüfeği de taramalı gibi sıkar. Nişan alırken ya da ateş ettikten sonra sol tık basılıyken çalışır.", {"Kapalı", "Açık"}, 2, true},
 };
 static_assert(sizeof(features)/sizeof(features[0]) == Count);
 }

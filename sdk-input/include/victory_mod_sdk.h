@@ -257,6 +257,13 @@ typedef struct victory_menu_item {
     const char* binding_id;
     /* Optional: the page the row is on ("Oyuncu"), shown beside it in search results. */
     const char* section;
+    /* Optional: a text box of the row's own, shown under it while the row is selected (a filter for a
+     * long list). A click on the box, or Ctrl+F while the row is selected, types into it; Esc empties
+     * it, then leaves it. Called with the whole UTF-8 text after every change. Left/Right and Enter
+     * still reach the row while it is typed into. */
+    void(VICTORY_MOD_CALL* on_text)(void* user, const char* utf8_text);
+    /* Grey text in the empty box; copied. */
+    const char* text_hint;
 } victory_menu_item;
 
 /* One answer of a search source. */
