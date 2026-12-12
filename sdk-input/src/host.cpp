@@ -1499,13 +1499,21 @@ void external_render(ExternalSurface& surface, const RECT& bounds) {
                 continue;
             }
             SelectObject(external_dc, external_font(command.size));
-            SetTextColor(external_dc, RGB(red, green, blue));
             const int x = static_cast<int>(std::lround(command.x));
             const int y = static_cast<int>(std::lround(command.y));
+            const int length = static_cast<int>(command.string.size());
             SIZE extent{};
-            GetTextExtentPoint32W(external_dc, command.string.c_str(), static_cast<int>(command.string.size()), &extent);
-            gdi(RECT{x - 2, y - 2, x + extent.cx + 4, y + extent.cy + 4}, [&] {
-                TextOutW(external_dc, x, y, command.string.c_str(), static_cast<int>(command.string.size()));
+            GetTextExtentPoint32W(external_dc, command.string.c_str(), length, &extent);
+            // A dark outline under the letters: over a see-through panel the antialiased edges
+            // of thin text would otherwise wash out against a bright scene. Over the solid panel
+            // it is the panel's own colour and does not show.
+            gdi(RECT{x - 3, y - 3, x + extent.cx + 5, y + extent.cy + 5}, [&] {
+                SetTextColor(external_dc, RGB(0x06, 0x0C, 0x10));
+                for (int dx = -1; dx <= 1; ++dx)
+                    for (int dy = -1; dy <= 1; ++dy)
+                        if (dx || dy) TextOutW(external_dc, x + dx, y + dy, command.string.c_str(), length);
+                SetTextColor(external_dc, RGB(red, green, blue));
+                TextOutW(external_dc, x, y, command.string.c_str(), length);
             });
             continue;
         }

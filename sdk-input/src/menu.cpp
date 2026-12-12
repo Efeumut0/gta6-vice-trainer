@@ -395,8 +395,34 @@ std::string base_key_name(unsigned key) {
     case 0xCB: return "Pad ↑"; case 0xCC: return "Pad ↓"; case 0xCD: return "Pad ←"; case 0xCE: return "Pad →";
     case 0xCF: return "Pad Menu"; case 0xD0: return "Pad View"; case 0xD1: return "Pad L3"; case 0xD2: return "Pad R3";
     }
+    // Shortcuts are stored as virtual keys, and a punctuation key's virtual key sits on a
+    // different key and character in each keyboard layout (the key that is Ç on a Turkish
+    // keyboard is / on a US one). Name it by the character it types in the layout of the window
+    // in front, which is the keyboard the player is pressing.
+    const HKL layout=GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(),nullptr));
+    if((key>=VK_OEM_1 && key<=VK_OEM_3) || (key>=VK_OEM_4 && key<=VK_OEM_8) || key==VK_OEM_102) {
+        BYTE state[256]{};
+        wchar_t typed[8]{};
+        // Flag 4: leaves the keyboard's dead-key state alone. A dead key (^, ¨) gives -1.
+        int count=ToUnicodeEx(key,MapVirtualKeyExW(key,MAPVK_VK_TO_VSC,layout),state,typed,8,4,layout);
+        if(count<0) count=1;
+        if(count>0 && typed[0]>0x20) {
+            typed[1]=0;
+            CharUpperBuffW(typed,1);
+            char utf8[16]{};
+            if(WideCharToMultiByte(CP_UTF8,0,typed,-1,utf8,sizeof(utf8),nullptr,nullptr)) return utf8;
+        }
+        // A key this layout has no character for (the = key of a US keyboard, VK 187, on a
+        // Turkish one): its US name.
+        switch(key) {
+        case VK_OEM_1: return ";"; case VK_OEM_PLUS: return "="; case VK_OEM_COMMA: return ",";
+        case VK_OEM_MINUS: return "-"; case VK_OEM_PERIOD: return "."; case VK_OEM_2: return "/";
+        case VK_OEM_3: return "`"; case VK_OEM_4: return "["; case VK_OEM_5: return "\\";
+        case VK_OEM_6: return "]"; case VK_OEM_7: return "'"; case VK_OEM_102: return "\\";
+        }
+    }
     wchar_t wide[64];
-    auto code=MapVirtualKeyW(key,MAPVK_VK_TO_VSC_EX);
+    auto code=MapVirtualKeyExW(key,MAPVK_VK_TO_VSC_EX,layout);
     const LONG scan=(code&0xff)<<16 | ((code&0xff00) ? 1<<24 : 0);
     char utf8[128]{};
     if(GetKeyNameTextW(scan,wide,static_cast<int>(std::size(wide))) &&
