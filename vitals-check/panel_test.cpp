@@ -79,6 +79,26 @@ static void interactions() {
     pressedKey='Q';tick();if(activeTab!=4 || menu::selected!=0)std::exit(19);
     menu::selected=2; pressedKey='E';tick();if(activeTab!=0 || menu::selected!=0)std::exit(20);
     {
+        // Reopening keeps the keyboard selection: a pointer resting on another row picks it only
+        // after it moves away from where it was first seen.
+        menu::selected=3; tick();
+        float row_x=-1, row_y=-1;
+        for(const auto& t:menu::targets)
+            if(t.kind==menu::Hit::Activate && t.item==6){row_x=t.x+2;row_y=t.y+2;break;}
+        if(row_x<0)std::exit(70);
+        heldKey=VK_CONTROL; pressedKey=VK_F5; tick();
+        if(menu::open)std::exit(71);
+        heldKey=VK_CONTROL; pressedKey=VK_F5; tick(); heldKey=0;
+        if(!menu::open || !menu::take_center_request() || menu::take_center_request())std::exit(72);
+        menu::pointer_input(row_x,row_y,false,0); tick();
+        if(menu::selected!=3)std::exit(73);
+        menu::pointer_input(row_x+2,row_y,false,0); tick();
+        if(menu::selected!=3)std::exit(74);
+        menu::pointer_input(row_x+2,row_y+6,false,0); tick();
+        if(menu::selected==3)std::exit(75);
+        menu::selected=0; tick();
+    }
+    {
         // Search: the list under the box finds a row of another tab, ignoring Turkish marks; Enter
         // takes the menu to that tab with the row selected, and a second Enter runs it. Esc clears the
         // query, then leaves the box.

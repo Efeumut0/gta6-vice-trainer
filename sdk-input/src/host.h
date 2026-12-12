@@ -28,6 +28,8 @@ void fault_mod(void* owner) noexcept;
 
 namespace menu {
 bool is_open();
+// True once after the menu opens: the host moves the pointer to the middle of the game.
+bool take_center_request();
 int transparency_percent();
 void pointer_input(float x, float y, bool click, int wheel, bool down=false, bool close_only=false);
 

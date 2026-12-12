@@ -870,6 +870,10 @@ public:
                 frame_key_pressed(primary)!=0,0,frame_key_down(primary)!=0);
         } else menu::pointer_input(-1,-1,false,0);
         run_frame(frame);
+        if (menu::take_center_request() && focused && GetClientRect(desc.OutputWindow,&client)) {
+            POINT middle{client.right/2,client.bottom/2};
+            if (ClientToScreen(desc.OutputWindow,&middle)) SetCursorPos(middle.x,middle.y);
+        }
         ImGui::Render();
 
         D3D12_RESOURCE_BARRIER barrier{};
@@ -1671,6 +1675,11 @@ void run_external_window() {
             run_frame(frame);
         }
         focus_key_presses.fill(0);
+        // The menu opens with the pointer in the middle of the game, so it shows over the panel.
+        if (menu::take_center_request() && active) {
+            SetCursorPos(origin.x+width/2,origin.y+height/2);
+            have_last_cursor = false;
+        }
 
         // Menu transparency is in the panel's own colours (per-pixel alpha, external_render), so
         // the text stays solid at every setting.

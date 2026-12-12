@@ -9,9 +9,13 @@ Installation
    gta6-mod-sdk\CheatMenuMod.dll from the destination mods directory.
 3. Copy the contents of the package's mods directory into your launcher's mods directory.
 
-LARP       <game directory>\Larp\mods
+VODKA      the mods folder next to vodka.exe (create it if missing)
+LARP       <game directory>\Larp\mods   (no longer tested)
 Darner     %LOCALAPPDATA%\darner\mods
 JustCity   %LOCALAPPDATA%\JustCity\mods
+
+Releases are tested on VODKA. Darner and JustCity load the same files but are not tested.
+VODKA does not load mods while LARP_NO_MODS=1 is set.
 
 The trainer is installed as gta6-mod-sdk\GTA6ViceTrainer.dll.
 Press F5 to open it. Drag the title bar to move the panel.

@@ -115,6 +115,11 @@ std::vector<Hit> targets;
 uint32_t hit_generation{}, hit_width{}, hit_height{};
 float pointer_x=-1, pointer_y=-1;
 float last_pointer_x=-1, last_pointer_y=-1;
+// After the menu opens, the row under the pointer is not picked until the pointer moves away
+// from where it was first seen. The host also moves the pointer to the middle on opening, and
+// the keyboard selection from last time stays.
+bool hover_armed=true, center_request=false;
+float hover_anchor_x=-1, hover_anchor_y=-1;
 bool pointer_click=false, pointer_down=false, pointer_close_only=false;
 int wheel_steps=0;
 struct PanelPosition {
@@ -1370,6 +1375,13 @@ void pointer_input(float x, float y, bool click, int wheel, bool down, bool clos
 }
 
 bool is_open() { return open; }
+
+bool take_center_request() {
+    if(!center_request) return false;
+    center_request=false;
+    hover_anchor_x=hover_anchor_y=-1; // the next position seen is the moved one
+    return true;
+}
 int transparency_percent() { return preferences.transparency; }
 
 bool auto_updates_enabled() {
@@ -1421,6 +1433,13 @@ void frame(const victory_mod_frame* frame) {
         open=true;
         trace_selection=true;
         reset_interaction();
+        hover_armed=false;
+        center_request=true;
+        hover_anchor_x=hover_anchor_y=-1;
+    }
+    if(open && !hover_armed && pointer_x>=0 && pointer_y>=0) {
+        if(hover_anchor_x<0) { hover_anchor_x=pointer_x; hover_anchor_y=pointer_y; }
+        else if(std::fabs(pointer_x-hover_anchor_x)>4.0f || std::fabs(pointer_y-hover_anchor_y)>4.0f) hover_armed=true;
     }
     const bool pointer_matches_layout=hit_generation==generation &&
         frame->width==hit_width && frame->height==hit_height;
@@ -1666,7 +1685,7 @@ void frame(const victory_mod_frame* frame) {
     };
     size_t picked=std::string::npos;
     if(!search_query.empty() && !capturing && !faulted_owner) {
-        const bool pointer_moved=(pointer_x!=last_pointer_x || pointer_y!=last_pointer_y) && pointer_x>=0 && pointer_y>=0;
+        const bool pointer_moved=hover_armed && (pointer_x!=last_pointer_x || pointer_y!=last_pointer_y) && pointer_x>=0 && pointer_y>=0;
         const Hit* under=nullptr;
         if(pointer_matches_layout && !panel_position.dragging && !search_changed) {
             for(auto h=targets.rbegin();h!=targets.rend();++h) if(h->contains(pointer_x,pointer_y)) { under=&*h; break; }
@@ -1751,7 +1770,7 @@ void frame(const victory_mod_frame* frame) {
         int step=axis_input(frame,vertical,preferences.key(Up),preferences.key(Down),&held);
         bool activate=false;
         int adjust=0;
-        const bool pointer_moved = (pointer_x != last_pointer_x || pointer_y != last_pointer_y) &&
+        const bool pointer_moved = hover_armed && (pointer_x != last_pointer_x || pointer_y != last_pointer_y) &&
             pointer_x >= 0 && pointer_y >= 0;
         last_pointer_x = pointer_x;
         last_pointer_y = pointer_y;

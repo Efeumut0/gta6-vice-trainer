@@ -4,7 +4,7 @@ An in-game trainer for GTA VI with Turkish and English menus, customizable keybo
 
 ## Compatibility
 
-The trainer targets Windows x64 installations using LARP, Darner, or JustCity. Recent releases are primarily tested on LARP (Xbox Scarlett build 1.0.2.1), while Darner and JustCity use the same mod files. Check the [release notes](https://github.com/Efeumut0/gta6-vice-trainer/releases/latest) for supported game builds and launcher test results.
+The trainer runs on Windows x64 with the Xbox Scarlett build 1.0.2.1 (6AF783D4) of the game. Releases are tested on VODKA. LARP is no longer tested. Darner and JustCity load the same mod files but are not tested either. Check the [release notes](https://github.com/Efeumut0/gta6-vice-trainer/releases/latest) for supported game builds.
 
 ## Installation
 
@@ -13,11 +13,24 @@ Download the Windows ZIP from [Releases](https://github.com/Efeumut0/gta6-vice-t
 1. Close the game and launcher.
 2. If you are upgrading an older copy, back up and remove `gta6-mod-sdk/CheatMenuMod.dll` from the destination. The current menu DLL is `gta6-mod-sdk/GTA6ViceTrainer.dll`.
 3. Copy the contents of the package's `mods` folder into your launcher's mod folder.
-4. Start the game as usual. For the LARP Series S preset, use `series-s.cmd`.
+4. Start the game as usual.
+
+For VODKA, the mod folder is the `mods` folder next to `vodka.exe`. Create it if it is not there. VODKA loads the `.dll` files in it before the game starts. After copying, it holds at least these files:
+
+```
+vodka.exe
+mods\PlayerVitals.dll
+mods\gta6-mod-sdk.dll
+mods\gta6-mod-sdk\GTA6ViceTrainer.dll
+mods\gta6-mod-sdk\updater\Update.ps1
+```
+
+Check that VODKA's `LARP_NO_MODS` setting is not `1`, because that turns mod loading off. Logs are written to `mods\PlayerVitals.log` and `mods\gta6-mod-sdk\gta6-mod-sdk.log`.
 
 | Launcher | Mod folder |
 |---|---|
-| LARP | `Larp\mods` under the game directory |
+| VODKA | `mods` next to `vodka.exe` |
+| LARP (not tested) | `Larp\mods` under the game directory |
 | Darner | `%LOCALAPPDATA%\darner\mods` |
 | JustCity | `%LOCALAPPDATA%\JustCity\mods` |
 
@@ -32,7 +45,7 @@ Download the Windows ZIP from [Releases](https://github.com/Efeumut0/gta6-vice-t
 
 Automatic updates are on by default and can be turned off in **Settings → Automatic updates**. While on, the trainer starts checking about three seconds after startup, checks again every ten minutes, and downloads a newer signed release when available. **Settings → Download update** starts the same check on demand, whether automatic updates are on or off. Top-screen notices show the version being downloaded and when the package is ready. The F5 label continues to show the running version while an update is pending. Installation waits until the game closes, and the next launch shows the completed version change.
 
-Run `powershell -NoProfile -File .\Update.ps1` from the extracted package to check the signature and see the latest version. Run it with `-Mode Install` to install the verified release after closing the game. For LARP, add `-LarpMods <path-to-Larp-mods>`. The updater backs up installed DLLs before replacing them. Keep `ReleasePublicKey.xml` next to the script.
+Run `powershell -NoProfile -File .\Update.ps1` from the extracted package to check the signature and see the latest version. Run it with `-Mode Install` to install the verified release after closing the game. For VODKA, add `-LarpMods <path-to-vodka-mods>`, for example `-LarpMods "C:\VODKA\mods"`. The parameter name dates from LARP but takes any mod folder. The updater started from the trainer passes its own folder. The updater backs up installed DLLs before replacing them. Keep `ReleasePublicKey.xml` next to the script.
 
 ## Build from source
 
