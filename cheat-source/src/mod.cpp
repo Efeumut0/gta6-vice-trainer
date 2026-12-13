@@ -47,6 +47,7 @@ constexpr float teleport_height = 1.0f; // above the ground under the waypoint
 constexpr int money_step_small = 1000;
 constexpr int money_step_large = 100000;
 constexpr int money_amount_max = 1000000000;
+constexpr int bank_limit = 2000000000;
 constexpr int cash_limit = 20000;
 constexpr int stash_limit = 20000;
 constexpr uint32_t weapon_rounds = 500; // given with each weapon
@@ -139,14 +140,10 @@ void VICTORY_MOD_CALL wallet_line(void*, char* out, size_t size) {
     char cash[48];
     char bank[48];
     format_money(cash, sizeof(cash), wallet.cash);
-    format_money(bank, sizeof(bank), wallet.bank);
-    if (wallet.accounts > 0) {
-        char accounts[48];
-        format_money(accounts, sizeof(accounts), wallet.accounts);
-        local_format(out, size, "Nakit %s     Banka %s     Hesaplar %s", cash, bank, accounts);
-    } else {
-        local_format(out, size, "Nakit %s     Banka %s", cash, bank);
-    }
+    char stash[48];
+    format_money(bank, sizeof(bank), wallet.accounts);
+    format_money(stash, sizeof(stash), wallet.bank);
+    local_format(out, size, "Nakit %s     Banka %s     Depo %s", cash, bank, stash);
 }
 
 void VICTORY_MOD_CALL position_line(void*, char* out, size_t size) {
@@ -549,7 +546,15 @@ int clamped_limited_amount(int selected, int max_add) {
     return std::clamp(selected, min_add, max_add);
 }
 
+bool refresh_money_balance() {
+    wallet_result = game->wallet(&wallet);
+    if (wallet_result == VICTORY_GAME_OK) return true;
+    set_status(VICTORY_MENU_BAD, "Bakiye okunamadı. Para eklenmedi.");
+    return false;
+}
+
 void VICTORY_MOD_CALL money_activate(void*) {
+    if (!refresh_money_balance()) return;
     const int amount = clamped_limited_amount(money_amount, remaining_to_limit(wallet.cash, cash_limit));
     if (amount <= 0) {
         set_status(VICTORY_MENU_INFO, "Nakit zaten üst sınırda");
@@ -559,6 +564,9 @@ void VICTORY_MOD_CALL money_activate(void*) {
     int64_t before = 0;
     int64_t after = 0;
     switch (game->add_cash(amount, &before, &after)) {
+    case VICTORY_GAME_PARTIAL:
+        set_status(VICTORY_MENU_BAD, "İşlem doğrulanamadı. Tekrar denemeden önce bakiyeyi kontrol et.");
+        break;
     case VICTORY_GAME_OK: {
         char before_text[48];
         char after_text[48];
@@ -616,7 +624,16 @@ void VICTORY_MOD_CALL bank_activate(void*) {
     }
     int64_t before = 0;
     int64_t after = 0;
-    switch (game->add_bank(bank_amount, &before, &after)) {
+    if (!refresh_money_balance()) return;
+    const int amount = clamped_limited_amount(bank_amount, remaining_to_limit(wallet.accounts, bank_limit));
+    if (!amount) {
+        set_status(VICTORY_MENU_INFO, "Banka bakiyesi zaten üst sınırda");
+        return;
+    }
+    switch (game->add_bank(amount, &before, &after)) {
+    case VICTORY_GAME_PARTIAL:
+        set_status(VICTORY_MENU_BAD, "İşlem doğrulanamadı. Tekrar denemeden önce bakiyeyi kontrol et.");
+        break;
     case VICTORY_GAME_OK: {
         char before_text[48];
         char after_text[48];
@@ -653,7 +670,8 @@ void VICTORY_MOD_CALL bank_activate(void*) {
 
 void VICTORY_MOD_CALL bank_adjust(void*, int direction, int large, int) {
     const int step = large ? money_step_large : money_step_small;
-    bank_amount = std::clamp(bank_amount + direction * step, money_step_small, money_amount_max);
+    const int max_add = (std::min)(money_amount_max, remaining_to_limit(wallet.accounts, bank_limit));
+    bank_amount = clamped_limited_amount(clamped_limited_amount(bank_amount, max_add) + direction * step, max_add);
 }
 
 void VICTORY_MOD_CALL bank_value(void*, char* out, size_t size) {
@@ -661,7 +679,7 @@ void VICTORY_MOD_CALL bank_value(void*, char* out, size_t size) {
         return;
     }
     char money[48];
-    format_money(money, sizeof(money), bank_amount);
+    format_money(money, sizeof(money), clamped_limited_amount(bank_amount, remaining_to_limit(wallet.accounts, bank_limit)));
     local_format(out, size, "<  %s  >", money);
 }
 
@@ -670,6 +688,7 @@ void VICTORY_MOD_CALL stash_activate(void*) {
         set_status(VICTORY_MENU_BAD, "Depoya para eklemek için gta6-mod-sdk.dll dosyasını güncelle");
         return;
     }
+    if (!refresh_money_balance()) return;
     const int amount = clamped_limited_amount(stash_amount, remaining_to_limit(wallet.bank, stash_limit));
     if (amount <= 0) {
         set_status(VICTORY_MENU_INFO, "Depo bakiyesi zaten üst sınırda");
@@ -679,6 +698,9 @@ void VICTORY_MOD_CALL stash_activate(void*) {
     int64_t before = 0;
     int64_t after = 0;
     switch (game->add_stash(amount, &before, &after)) {
+    case VICTORY_GAME_PARTIAL:
+        set_status(VICTORY_MENU_BAD, "İşlem doğrulanamadı. Tekrar denemeden önce bakiyeyi kontrol et.");
+        break;
     case VICTORY_GAME_OK: {
         char before_text[48];
         char after_text[48];

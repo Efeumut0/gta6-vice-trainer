@@ -74,7 +74,7 @@ typedef enum victory_game_result {
     VICTORY_GAME_NO_CASH_ITEM = 13,    /* the player holds no cash item (cash is $0) */
     VICTORY_GAME_AT_LIMIT = 14,
     VICTORY_GAME_NO_SPACE = 15,        /* the spot is taken */
-    VICTORY_GAME_PARTIAL = 16          /* a teleport write failed and rollback could not be confirmed */
+    VICTORY_GAME_PARTIAL = 16          /* a write was attempted but its final state could not be confirmed */
 } victory_game_result;
 
 typedef enum victory_game_feature {
@@ -98,8 +98,8 @@ typedef struct victory_vec3 {
 
 typedef struct victory_wallet {
     int64_t cash;
-    int64_t bank;     /* what the HUD shows as the bank */
-    int64_t accounts; /* the other account currencies; usually 0 */
+    int64_t bank;     /* home stash (legacy field name) */
+    int64_t accounts; /* combined spendable bank accounts */
 } victory_wallet;
 
 /* How often a switch acted, out of the calls it looked at while on. */

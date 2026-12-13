@@ -47,7 +47,8 @@ float fogMaxX=-1e9f, fogMaxY=-1e9f;
 int gameTimer=0, placeMoves=0, frozenNow=0;
 bool timerStopped=false;
 int camRendering=1, camExistsAnswer=1, renderOn=0, camsMade=0;
-float controlLook=0.f, camYaw=0.f;
+unsigned blockedMovement=0;
+float controlLook=0.f, camYaw=0.f, camPitch=0.f, timeScale=1.f;
 long mouseDX=0, mouseDY=0;
 float padSticks[4]{};
 bool padConnected=false;
@@ -154,7 +155,12 @@ VH_API uint64_t* nativeCall(){
         std::memcpy(cells,&controlLook,sizeof(float));
         if(args[1]!=0xA987235Fu && args[1]!=0xD2047988u) cells[0]=0;
         break;
-    case 0xA7D6A859FDAD2D4Aull: {Vector3 r{0.f,0.f,camYaw,0.f};std::memcpy(cells,&r,sizeof(r));break;} // GET_GAMEPLAY_CAM_ROT
+    case 0xF863094301664992ull:
+        if(args[0]==0 && args[1]==0x4D8FB4C1u) blockedMovement|=1;
+        if(args[0]==0 && args[1]==0xFDA83190u) blockedMovement|=2;
+        break;
+    case 0xAF7AB7A9697D509Full: std::memcpy(&timeScale, args, sizeof(timeScale)); break;
+    case 0xA7D6A859FDAD2D4Aull: {Vector3 r{camPitch,0.f,camYaw,0.f};std::memcpy(cells,&r,sizeof(r));break;} // GET_GAMEPLAY_CAM_ROT
     case 0x9CE61954D5D63565ull: // GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD: the height goes to the next to last argument
         if(groundState>=0) cells[0]=uint64_t(groundState);
         if(groundState==1) std::memcpy(reinterpret_cast<void*>(args[n-2]),&groundZ,sizeof(groundZ));
@@ -210,7 +216,10 @@ static HWND testWindow(){
 }
 #define GetTickCount64() testMillis
 #define GetForegroundWindow() testWindow()
+static int heldKey = 0;
+#define GetAsyncKeyState(vk) ((vk) == heldKey ? 0x8000 : 0)
 #include "../vice-reference/src/extras.inc"
+#undef GetAsyncKeyState
 #undef GetForegroundWindow
 #undef GetTickCount64
 #include "../vice-reference/src/restore_stamina.inc"
@@ -226,7 +235,7 @@ int main(){
         int total=(std::max)(features[id].count,1);
         for(int opt=0;opt<total;++opt){
             if (id==SelectVehicleTarget || id==Nearest || id==Relationship || id==CriminalRecord ||
-                id==Freecam || id==FreecamTeleport || id==RevealMap || id==DiscoverPlaces) continue;
+                id==Freecam || id==FreecamPause || id==FreecamTeleport || id==RevealMap || id==DiscoverPlaces) continue;
             entityAvailable=id!=Launch;
             check(extraControl(0,id,opt)==1,id,opt);
             check(extraControl(0,id,opt)==0,id,opt);
@@ -440,6 +449,7 @@ int main(){
     extension::tick(player);
     check(ragdollAllowed==1 && knockOff==0,NoRagdoll,0);
     while(extraControl(tagged_results,0,0)!=0){}
+    check(extension::apply(FreecamPause,1,player)==freecam_off,FreecamPause,0);
     // Free cam: teleporting needs the camera; the camera goes away when it is turned off.
     check(extraControl(submit_action,FreecamTeleport,0)==1,FreecamTeleport,0);
     extension::tick(player);
@@ -454,6 +464,20 @@ int main(){
         controlLook=0.f;
         testMillis+=16;extension::tick(player);
         float yaw=freecam.yaw;
+        check(extension::apply(Slow,2,player)==Slow+1,Slow,2);
+        check(extension::apply(FreecamPause,1,player)==FreecamPause+1,FreecamPause,1);
+        const float initialPitch=freecam.pitch;
+        camYaw=1.2f;camPitch=-0.3f;testMillis+=16;extension::tick(player);
+        check(freecam.yaw==yaw && freecam.pitch==initialPitch,Freecam,11);
+        check(timeScale==0.f,FreecamPause,2);
+        camPitch=0.f;
+        const Vector3 beforeMove=freecam.pos;
+        blockedMovement=0;
+        heldKey='W';
+        testMillis+=100;extension::tick(player);
+        heldKey=0;
+        check(blockedMovement==3,Freecam,12);
+        check(timeScale==0.f && (freecam.pos.x!=beforeMove.x || freecam.pos.y!=beforeMove.y),FreecamPause,6);
         mouseDX=100;testMillis+=16;extension::tick(player);
         check(std::fabs(freecam.yaw-(yaw-0.22f))<1e-4f && freecam.rawMouse,Freecam,2);
         mouseDY=-50;yaw=freecam.yaw;const float pitch=freecam.pitch;testMillis+=16;extension::tick(player);
@@ -484,13 +508,18 @@ int main(){
         camExistsAnswer=1;
         check(camsMade==before+1 && freecam.cam!=oldCam && freecam.cam!=0 && extension::activeOptions[Freecam]==1,Freecam,10);
         camYaw=0.f;
+        check(extension::apply(FreecamPause,0,player)==FreecamPause+1 && timeScale==0.5f,FreecamPause,3);
+        check(extension::apply(FreecamPause,1,player)==FreecamPause+1,FreecamPause,4);
     }
     check(extraControl(submit_action,FreecamTeleport,0)==1,FreecamTeleport,1);
     extension::tick(player);
     check(extraControl(tagged_results,0,0)==(FreecamTeleport+1)*256+128+FreecamTeleport+1,FreecamTeleport,1);
+    blockedMovement=0;
     check(extraControl(submit_action,Freecam,0)==1,Freecam,0);
     extension::tick(player);
     check(extraControl(tagged_results,0,0)==(Freecam+1)*256+128+Freecam+1 && extension::freecam.cam==0,Freecam,0);
+    check(blockedMovement==0,Freecam,13);
+    check(!extension::activeOptions[FreecamPause] && timeScale==0.5f,FreecamPause,5);
     check(extraControl(set_speed,0,40)==1 && extension::noclipSpeed==40 && extraControl(set_speed,1,0)==0,Noclip,0);
     // Mouse wheel: whole notches, a smooth wheel's part of a notch kept for the next call.
     wheelTurned=360;check(extraControl(take_wheel,0,0)==3,Noclip,1);

@@ -82,7 +82,11 @@ int wmain(int argc,wchar_t** argv){
     host.game=[]()->const victory_game_api*{return &game;};
     host.menu=[]()->const victory_menu_api*{return &menu;};
     host.log=[](victory_mod_log_level,const char*){};
-    menu.add_info=[](void(*)(void*,char*,size_t),void*){return 1;};
+    static void (*walletLine)(void*,char*,size_t)=nullptr;
+    menu.add_info=[](void(*line)(void*,char*,size_t),void*){
+        if (!walletLine) walletLine=line;
+        return 1;
+    };
     menu.add_item=[](const victory_menu_item* r){
         rows.push_back(*r);
         if(r->binding_id) require(binding_ids.insert(r->binding_id).second);
@@ -143,7 +147,7 @@ int wmain(int argc,wchar_t** argv){
     auto& cat=find("Kategori");
     // Movement, Vehicle, Player and World also list their home rows; Player adds the weapon class rows
     // (the model rows need PlayerVitals, which this test has not loaded).
-    for(int count:{13,19,26,15}){
+    for(int count:{14,19,26,15}){
         cat.on_activate(cat.user);
         int shown=0;for(const auto& r:rows)if(r.visible && r.visible(r.user))++shown;
         require(shown==count);
@@ -192,6 +196,50 @@ int wmain(int argc,wchar_t** argv){
     activate("Silah ver");
     require(message=="Yapışkan bomba veriliyor...");
     game.struct_size=sizeof(game);
+    static victory_wallet balances{19975,19800,31669};
+    game.wallet=[](victory_wallet* out){*out=balances;return VICTORY_GAME_OK;};
+    game.add_bank=[](int64_t amount,int64_t* before,int64_t* after){
+        *before=balances.accounts;
+        *after=balances.accounts+=amount;
+        return VICTORY_GAME_OK;
+    };
+    game.add_cash=[](int64_t amount,int64_t* before,int64_t* after){
+        require(amount==25);
+        *before=balances.cash;
+        *after=balances.cash+=amount;
+        return VICTORY_GAME_OK;
+    };
+    game.add_stash=[](int64_t amount,int64_t* before,int64_t* after){
+        require(amount==200);
+        *before=balances.bank;
+        *after=balances.bank+=amount;
+        return VICTORY_GAME_OK;
+    };
+    activate("Bankaya para ekle");
+    require(walletLine && balances.accounts==41669);
+    walletLine(nullptr,value,sizeof(value));
+    require(std::string(value)=="Nakit $19,975     Banka $41,669     Depo $19,800");
+    activate("Para ekle");
+    activate("Depoya para ekle");
+    require(balances.cash==20000 && balances.bank==20000 && balances.accounts==41669);
+    activate("Para ekle");
+    require(tone==VICTORY_MENU_INFO);
+    activate("Depoya para ekle");
+    require(tone==VICTORY_MENU_INFO);
+    balances.accounts=1999999950;
+    activate("Bankaya para ekle");
+    require(balances.accounts==2000000000 && tone==VICTORY_MENU_GOOD);
+    activate("Bankaya para ekle");
+    require(tone==VICTORY_MENU_INFO);
+    balances.accounts=31669;
+    game.add_bank=[](int64_t,int64_t*,int64_t*){return VICTORY_GAME_PARTIAL;};
+    activate("Bankaya para ekle");
+    require(tone==VICTORY_MENU_BAD && message.find("doğrulanamadı")!=std::string::npos);
+    const auto readBalances=game.wallet;
+    game.wallet=[](victory_wallet*){return VICTORY_GAME_NOT_READY;};
+    activate("Bankaya para ekle");
+    require(tone==VICTORY_MENU_BAD && message=="Bakiye okunamadı. Para eklenmedi.");
+    game.wallet=readBalances;
     static std::vector<std::string> item_queries;
     game.find_item=[](const char* name,uint32_t*) {
         item_queries.emplace_back(name);

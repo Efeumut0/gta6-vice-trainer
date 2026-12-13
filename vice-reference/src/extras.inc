@@ -147,11 +147,9 @@ struct FreecamState {
     int cam = 0;
     Vector3 pos{};
     float pitch = 0.f, yaw = 0.f;
-    float lookPitch = 0.f, lookYaw = 0.f; // the gameplay camera's last rotation, followed when the look input is silent
-    bool haveLook = false;
     Entity frozen{};
     ULONGLONG last = 0;
-    bool rawMouse = false;     // the mouse's own motion has been seen: the gameplay camera is no longer followed
+    bool rawMouse = false;
     ULONGLONG lastMouse = 0;
     float mouseScale = 1.f;    // LARP's look sensitivity
     bool mouseInvert = false;  // LARP's inverted mouse
@@ -167,6 +165,7 @@ bool freecamNatives() {
     return true;
 }
 void releaseFreecam(bool camLeft = true) {
+    if (activeOptions[FreecamPause].exchange(0)) MISC::SET_TIME_SCALE(speeds[activeOptions[Slow].load()]);
     if (!freecam.cam) return;
     CAM::RENDER_SCRIPT_CAMS(FALSE, FALSE, 0, TRUE, FALSE, 0);
     if (freecam.frozen.valid() && freecam.frozen != noclipEntity && ENTITY::DOES_ENTITY_EXIST(freecam.frozen))
@@ -568,7 +567,14 @@ int apply(Id id,int opt,Ped p) {
     case Clock: {constexpr int hours[]={6,12,19,0}; CLOCK::SET_CLOCK_TIME(hours[opt],0,0,FALSE);break;}
     case ShiftClock: CLOCK::SET_CLOCK_TIME((CLOCK::GET_CLOCK_HOURS()+(opt?23:1))%24,CLOCK::GET_CLOCK_MINUTES(),0,FALSE);break;
     case FreezeClock: CLOCK::PAUSE_CLOCK(opt!=0,FALSE);break;
-    case Slow: MISC::SET_TIME_SCALE(speeds[opt]);break;
+    case Slow:
+        if (!activeOptions[FreecamPause]) MISC::SET_TIME_SCALE(speeds[opt]);
+        break;
+    case FreecamPause:
+        if (!freecam.cam || !activeOptions[Freecam]) return freecam_off;
+        if (!nativeExists(0xAF7AB7A9697D509Full)) return -6;
+        MISC::SET_TIME_SCALE(opt ? 0.f : speeds[activeOptions[Slow].load()]);
+        break;
     case Weather: {
         if(!opt){MISC::CLEAR_WEATHER_TYPE_PERSIST();break;}
         Hash selected=gameHash(weatherTypes[opt]);
@@ -684,7 +690,7 @@ void tickFreecam(Ped p) {
             completeAction(Freecam, -6);
             return;
         }
-        freecam = {cam, pos, pitch, yaw, pitch, yaw, true, mover, now};
+        freecam = {cam, pos, pitch, yaw, mover, now};
         long staleX = 0, staleY = 0;
         rawMouseTake(staleX, staleY); // motion from before the camera was on
         larpMouseSettings(freecam.mouseScale, freecam.mouseInvert);
@@ -728,7 +734,7 @@ void tickFreecam(Ped p) {
         // inside that script's limits. So the free camera reads the mouse's own motion (what LARP reads
         // before it becomes the look stick) and the pad's sticks through XInput: no script can block those.
         // The game's look control is used only for input neither of them sees (a pad that is not an Xbox
-        // pad, say), and the gameplay camera only while the mouse's motion is not seen at all.
+        // pad, say). Only sample gameplay rotation at startup so cutscene pans cannot steer free cam.
         constexpr float turn = 1.5707964f;      // 90 degrees a second at full deflection
         constexpr float mouseTurn = 0.0022f;    // radians a mouse count at LARP sensitivity 1 (about 0.13 degrees)
         const bool focused = gameFocused();
@@ -754,24 +760,8 @@ void tickFreecam(Ped p) {
             lookX = PAD::GET_CONTROL_NORMAL(0, inputLookLR);
             lookY = PAD::GET_CONTROL_NORMAL(0, inputLookUD);
         }
-        const bool looked = (std::isfinite(lookX) && lookX != 0.f) || (std::isfinite(lookY) && lookY != 0.f);
         if (std::isfinite(lookX)) freecam.yaw -= lookX * turn * dt;
         if (std::isfinite(lookY)) freecam.pitch = std::clamp(freecam.pitch - lookY * turn * dt, -1.55f, 1.55f);
-        // Without the mouse's own motion, the gameplay camera keeps turning with the mouse behind the script
-        // camera (no clip steers by it): when the look input reads nothing, its turn turns the free camera.
-        float gamePitch = 0.f, gameYaw = 0.f;
-        if (cameraRotation(gamePitch, gameYaw)) {
-            if (freecam.haveLook && !looked && focused && !freecam.rawMouse) {
-                float dYaw = gameYaw - freecam.lookYaw;
-                if (dYaw > 3.1415927f) dYaw -= 6.2831853f;
-                if (dYaw < -3.1415927f) dYaw += 6.2831853f;
-                freecam.yaw += dYaw;
-                freecam.pitch = std::clamp(freecam.pitch + (gamePitch - freecam.lookPitch), -1.55f, 1.55f);
-            }
-            freecam.lookPitch = gamePitch;
-            freecam.lookYaw = gameYaw;
-            freecam.haveLook = true;
-        }
         float forward = (keyHeld('W') ? 1.0f : 0.0f) - (keyHeld('S') ? 1.0f : 0.0f);
         float side = (keyHeld('D') ? 1.0f : 0.0f) - (keyHeld('A') ? 1.0f : 0.0f);
         const float up = (keyHeld(VK_SPACE) ? 1.0f : 0.0f) - (keyHeld(VK_CONTROL) ? 1.0f : 0.0f);
@@ -784,6 +774,15 @@ void tickFreecam(Ped p) {
         const Vector3 d = cameraStep(freecam.pitch, freecam.yaw, forward, side, up, distance);
         const Vector3 next{freecam.pos.x + d.x, freecam.pos.y + d.y, freecam.pos.z + d.z, 0.f};
         if (finitePosition(next)) freecam.pos = next;
+    }
+    // Read the camera inputs first. These controls are suppressed for this frame only.
+    if (nativeExists(0xF863094301664992ull)) {
+        constexpr Hash movement[] = {
+            inputMoveLR, inputMoveUD,
+            0x8FD015D8u, 0xD27782E3u, 0x7065027Du, 0xB4E465B4u, // up, down, left, right
+            0x8FFC75D6u, 0xD9D0E1C0u, 0xDB096B85u, // sprint, jump, duck
+        };
+        for (Hash control : movement) PAD::DISABLE_CONTROL_ACTION(0, control, FALSE);
     }
     const float k = cameraInDegrees ? 57.29578f : 1.0f;
     CAM::SET_CAM_COORD(freecam.cam, freecam.pos, FALSE);
@@ -1198,7 +1197,10 @@ void tick(Ped p) {
         activeOptions[Nitro]=0;
         nitroTarget={};
     }
-    if(!p.valid()) {lastPed={}; lastJump=false;return;}
+    if(!p.valid()) {
+        if (activeOptions[FreecamPause].exchange(0)) MISC::SET_TIME_SCALE(speeds[activeOptions[Slow].load()]);
+        lastPed={}; lastJump=false;return;
+    }
     if(activeOptions[Jump]) {
         bool jumping=PED::IS_PED_JUMPING(p);
         if(p==lastPed && jumping && !lastJump)push(p,8,16);
@@ -1218,7 +1220,8 @@ void tick(Ped p) {
         PED::SET_PED_MOVE_RATE_OVERRIDE(p,rates[rate]);
         runOwner=p;
     }
-    if(int scale=activeOptions[Slow])MISC::SET_TIME_SCALE(speeds[scale]);
+    if (activeOptions[FreecamPause]) MISC::SET_TIME_SCALE(0.f);
+    else if(int scale=activeOptions[Slow])MISC::SET_TIME_SCALE(speeds[scale]);
     if(int density=activeOptions[Traffic]){
         VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(densities[density]);
         VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(densities[density]);

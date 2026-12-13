@@ -168,15 +168,14 @@ victory_game_result VICTORY_MOD_CALL api_wallet(victory_wallet* out) {
     int64_t cash = 0;
     int64_t bank = 0;
     int64_t stash = 0;
-    int64_t total = 0;
     if (!guarded_balance(local_cash_rva, &cash) || !guarded_balance(local_bank_rva, &bank) ||
-        !guarded_balance(local_stash_rva, &stash) || !guarded_balance(local_total_rva, &total)) {
+        !guarded_balance(local_stash_rva, &stash)) {
         return wallet_faulted("reading the balances");
     }
-    out->cash = cash;
-    out->bank = stash;
-    // The title's total is cash + stash + every account currency; derive the account part from it.
-    out->accounts = (std::max)(bank, total - cash - stash);
+    if (!plausible_balance(cash) || !plausible_balance(bank) || !plausible_balance(stash))
+        return VICTORY_GAME_NOT_READY;
+    // Existing SDK clients expect stash in the second field and bank accounts in the third.
+    *out = {cash, stash, bank};
     return VICTORY_GAME_OK;
 }
 
@@ -202,6 +201,7 @@ victory_game_result add_currency_balance(uint32_t currency_hash, wallet_target k
     if (result == 3) {
         return wallet_faulted(kind == wallet_target::cash ? "the cash item scan" : "the bank/stash item scan");
     }
+    if (result == 2 && kind == wallet_target::bank) return VICTORY_GAME_NO_CASH_ITEM;
     if (result != 0) {
         return VICTORY_GAME_NOT_READY;
     }
@@ -220,17 +220,21 @@ victory_game_result add_currency_balance(uint32_t currency_hash, wallet_target k
         return VICTORY_GAME_FAILED;
     }
 
-    const int64_t cap = (kind == wallet_target::cash || kind == wallet_target::stash) ? max_wallet_cash : max_cash;
-    const int64_t after = (std::min)(cap, amount > cap ? cap : before + amount);
-    if (before_out) {
-        *before_out = before;
-    }
-    if (after_out) {
-        *after_out = after > before ? after : before;
-    }
-    if (after <= before) {
-        return VICTORY_GAME_AT_LIMIT;
-    }
+    // A currency can have multiple stacks. Limit and report the whole balance, credit one stack.
+    const uintptr_t balance_rva = kind == wallet_target::bank ? local_bank_rva
+                                : kind == wallet_target::stash ? local_stash_rva : local_cash_rva;
+    int64_t balance = 0;
+    if (!guarded_balance(balance_rva, &balance)) return wallet_faulted("reading balance before credit");
+    if (!plausible_balance(balance) || balance < before || local_player_ped() != ped)
+        return VICTORY_GAME_NOT_READY;
+    if (before_out) *before_out = balance;
+    if (after_out) *after_out = balance;
+    const int64_t cap = kind == wallet_target::bank ? max_cash : max_wallet_cash;
+    if (balance >= cap) return VICTORY_GAME_AT_LIMIT;
+    const int64_t credit = (std::min)(amount, cap - balance);
+    const int64_t after = before + credit;
+    int64_t current = 0;
+    if (!read(item + item_quantity_offset, &current) || current != before) return VICTORY_GAME_NOT_READY;
     if (!host::write_memory(item + item_quantity_offset, &after, sizeof(after))) {
         return VICTORY_GAME_FAILED;
     }
@@ -240,8 +244,11 @@ victory_game_result add_currency_balance(uint32_t currency_hash, wallet_target k
     int64_t game_stash = -1;
     int64_t game_total = 0;
     bool hud_posted = false;
-    if (guarded_balance(local_cash_rva, &game_cash) && guarded_balance(local_bank_rva, &game_bank) &&
-        guarded_balance(local_stash_rva, &game_stash) && guarded_balance(local_total_rva, &game_total)) {
+    const bool read_back = local_player_ped() == ped && guarded_balance(local_cash_rva, &game_cash) && guarded_balance(local_bank_rva, &game_bank) &&
+        guarded_balance(local_stash_rva, &game_stash) && guarded_balance(local_total_rva, &game_total) &&
+        plausible_balance(game_cash) && plausible_balance(game_bank) && plausible_balance(game_stash) &&
+        plausible_balance(game_total);
+    if (read_back) {
         hud_posted = guarded_wallet_hud_update(game_total, game_cash, game_stash, game_bank);
     }
     const int64_t observed = kind == wallet_target::bank ? game_bank
@@ -250,9 +257,11 @@ victory_game_result add_currency_balance(uint32_t currency_hash, wallet_target k
         name, scan.count, static_cast<long long>(before), static_cast<long long>(after),
         static_cast<long long>(game_cash), static_cast<long long>(game_bank), static_cast<long long>(game_stash),
         static_cast<long long>(game_total), hud_posted ? "posted" : "FAILED");
-    if (observed >= 0 && observed != after && scan.count == 1) {
-        warn("add %s: the title reports %lld, not %lld", name,
-            static_cast<long long>(observed), static_cast<long long>(after));
+    if (read_back && after_out) *after_out = observed;
+    if (!read_back || observed != balance + credit) {
+        warn("add %s unconfirmed: balance=%lld credit=%lld observed=%lld", name,
+            static_cast<long long>(balance), static_cast<long long>(credit), static_cast<long long>(observed));
+        return VICTORY_GAME_PARTIAL;
     }
     return VICTORY_GAME_OK;
 }
