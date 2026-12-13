@@ -489,19 +489,24 @@ int main(){
         mouseDX=10;testMillis+=16;extension::tick(player);
         yaw=freecam.yaw;controlLook=1.f;testMillis+=16;extension::tick(player);
         check(freecam.yaw==yaw,Freecam,5);
-        // Later it is: a pad the game reads but XInput does not.
+        // A scene can keep injecting look input well after the last raw mouse event.
         testMillis+=200;yaw=freecam.yaw;extension::tick(player);
-        check(std::fabs(freecam.yaw-(yaw-1.5707964f*0.2f))<1e-4f,Freecam,6);
+        check(freecam.yaw==yaw,Freecam,6);
         // An Xbox pad's right stick turns it even when the look control is blocked, in place of the control.
         controlLook=0.f;padConnected=true;padSticks[2]=0.5f;
         yaw=freecam.yaw;testMillis+=100;extension::tick(player);
         check(std::fabs(freecam.yaw-(yaw-1.5707964f*0.1f*0.5f))<1e-4f,Freecam,7);
         padConnected=false;padSticks[2]=0.f;
-        // Another camera takes the screen: the free camera takes it back, no more than every 250 ms.
+        // Another camera takes the screen: the free camera takes it back, on every contested frame.
         camRendering=0;int before=renderOn;testMillis+=300;extension::tick(player);
         check(renderOn==before+1,Freecam,8);
         testMillis+=16;extension::tick(player);
-        check(renderOn==before+1,Freecam,9);
+        check(renderOn==before+2,Freecam,9);
+        testMillis+=16;
+        extension::tick(Ped{});
+        check(renderOn==before+3 && extension::activeOptions[FreecamPause] && timeScale==0.f,FreecamPause,7);
+        check(extension::apply(FreecamPause,0,Ped{})==FreecamPause+1 && timeScale==0.5f,FreecamPause,8);
+        check(extension::apply(FreecamPause,1,Ped{})==FreecamPause+1,FreecamPause,9);
         camRendering=1;
         // A cleanup destroys every script camera: a new one takes its place.
         camExistsAnswer=0;before=camsMade;const int oldCam=freecam.cam;testMillis+=16;extension::tick(player);

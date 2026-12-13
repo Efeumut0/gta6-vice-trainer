@@ -154,7 +154,8 @@ struct FreecamState {
     float mouseScale = 1.f;    // LARP's look sensitivity
     bool mouseInvert = false;  // LARP's inverted mouse
     bool padInvert = false;    // the game's inverted look, for the pad read through XInput
-    ULONGLONG lastRetake = 0;
+    ULONGLONG pauseSample = 0;
+    unsigned pauseTimer = 0;
     int retakes = 0;
 } freecam;
 bool freecamNatives() {
@@ -393,7 +394,7 @@ int apply(Id id,int opt,Ped p) {
         nitroTarget={};
         return int(id)+1;
     }
-    if (!p.valid()) return -1;
+    if (!p.valid() && id != FreecamPause && !(id == Freecam && !opt)) return -1;
     const auto failuresBefore = nativeFailureCount();
     if ((id==ClearVehicleTarget || id==SelectVehicleTarget) && vehicle_target::auto_repair.vehicle.valid()) {
         activeOptions[AutoRepair]=0;
@@ -573,6 +574,7 @@ int apply(Id id,int opt,Ped p) {
     case FreecamPause:
         if (!freecam.cam || !activeOptions[Freecam]) return freecam_off;
         if (!nativeExists(0xAF7AB7A9697D509Full)) return -6;
+        freecam.pauseSample = 0;
         MISC::SET_TIME_SCALE(opt ? 0.f : speeds[activeOptions[Slow].load()]);
         break;
     case Weather: {
@@ -675,8 +677,12 @@ int apply(Id id,int opt,Ped p) {
 }
 void tickFreecam(Ped p) {
     if (!activeOptions[Freecam]) { releaseFreecam(); return; }
-    Entity mover = PED::GET_VEHICLE_PED_IS_USING(p, FALSE);
-    if (!mover.valid() || !ENTITY::DOES_ENTITY_EXIST(mover)) mover = p;
+    // Scene transitions may temporarily remove the player while our camera still exists.
+    Entity mover = freecam.frozen;
+    if (p.valid()) {
+        mover = PED::GET_VEHICLE_PED_IS_USING(p, FALSE);
+        if (!mover.valid() || !ENTITY::DOES_ENTITY_EXIST(mover)) mover = p;
+    } else if (!freecam.cam) return;
     const auto now = GetTickCount64();
     if (!freecam.cam) {
         const auto before = nativeFailureCount();
@@ -714,13 +720,13 @@ void tickFreecam(Ped p) {
         }
         // A script that turns on a camera of its own (a cutscene, a wardrobe or shop view, a mission scene)
         // takes the screen from the free camera. Take it back while the free camera is on.
-        if (nativeExists(camRendering) && !CAM::IS_CAM_RENDERING(freecam.cam) && now - freecam.lastRetake >= 250) {
+        if (nativeExists(camRendering) && !CAM::IS_CAM_RENDERING(freecam.cam)) {
             CAM::SET_CAM_ACTIVE(freecam.cam, TRUE);
             CAM::RENDER_SCRIPT_CAMS(TRUE, FALSE, 0, TRUE, FALSE, 0);
             if (freecam.retakes++ == 0) logLine("Free camera: took the screen back from another camera");
-            freecam.lastRetake = now;
+
         }
-        if (freecam.frozen != mover) {
+        if (p.valid() && freecam.frozen != mover) {
             // Got in or out of a vehicle: hold the new body instead.
             if (freecam.frozen.valid() && freecam.frozen != noclipEntity && ENTITY::DOES_ENTITY_EXIST(freecam.frozen))
                 ENTITY::FREEZE_ENTITY_POSITION(freecam.frozen, FALSE);
@@ -753,10 +759,10 @@ void tickFreecam(Ped p) {
         // LARP's look stick still moves for a moment after the mouse stops; it is the mouse already counted.
         const bool mouseRecent = freecam.rawMouse && now - freecam.lastMouse < 150;
         float lookX = 0.f, lookY = 0.f; // right and down positive, as the game's look control reads
-        if (padLook) {
+        if (padLook && !mouseRecent) {
             lookX = sticks[2];
             lookY = freecam.padInvert ? sticks[3] : -sticks[3];
-        } else if (focused && !mouseRecent) {
+        } else if (focused && !freecam.rawMouse && !pad && p.valid() && !freecam.retakes) {
             lookX = PAD::GET_CONTROL_NORMAL(0, inputLookLR);
             lookY = PAD::GET_CONTROL_NORMAL(0, inputLookUD);
         }
@@ -785,6 +791,7 @@ void tickFreecam(Ped p) {
         for (Hash control : movement) PAD::DISABLE_CONTROL_ACTION(0, control, FALSE);
     }
     const float k = cameraInDegrees ? 57.29578f : 1.0f;
+    if (nativeExists(0xCA838E0E35E4CF5Cull)) CAM::STOP_CAM_POINTING(freecam.cam);
     CAM::SET_CAM_COORD(freecam.cam, freecam.pos, FALSE);
     CAM::SET_CAM_ROT(freecam.cam, Vector3{freecam.pitch * k, 0.f, freecam.yaw * k, 0.f}, 2, FALSE);
 }
@@ -1176,7 +1183,7 @@ void tick(Ped p) {
         auto before=nativeFailureCount();
         int result;
         if(GetTickCount64()-queued.queuedAt>=maxQueueAgeMs) result=-9;
-        else if(lastPed.valid() && p!=lastPed && queued.encoded!=Nitro*16) result=-1;
+        else if(lastPed.valid() && p!=lastPed && queued.encoded!=Nitro*16 && id!=Freecam && id!=FreecamPause) result=-1;
         else result=apply(id,option==toggle_at_execution ? !activeOptions[id].load() : option,p);
         if(nativeFailureCount()!=before && queued.encoded/16!=AllVitals){pending={};result=-6;}
         if(result!=deferred){
@@ -1197,8 +1204,23 @@ void tick(Ped p) {
         activeOptions[Nitro]=0;
         nitroTarget={};
     }
+    tickFreecam(p);
+    if (activeOptions[FreecamPause]) {
+        MISC::SET_TIME_SCALE(0.f);
+        if (now - freecam.pauseSample >= 2000 && nativeExists(0x582C0998B0981713ull)) {
+            const unsigned timer = MISC::GET_GAME_TIMER();
+            if (freecam.pauseSample) {
+                char line[160]{};
+                std::snprintf(line, sizeof(line),
+                    "Free camera: wall=%llu ms game=%u ms ped=%d retakes=%d",
+                    now - freecam.pauseSample, timer - freecam.pauseTimer, int(p.valid()), freecam.retakes);
+                logLine(line);
+            }
+            freecam.pauseSample = now;
+            freecam.pauseTimer = timer;
+        }
+    } else if (p.valid() && activeOptions[Slow]) MISC::SET_TIME_SCALE(speeds[activeOptions[Slow].load()]);
     if(!p.valid()) {
-        if (activeOptions[FreecamPause].exchange(0)) MISC::SET_TIME_SCALE(speeds[activeOptions[Slow].load()]);
         lastPed={}; lastJump=false;return;
     }
     if(activeOptions[Jump]) {
@@ -1214,14 +1236,12 @@ void tick(Ped p) {
         PED::SET_PED_CAN_RAGDOLL(p,FALSE);
         PED::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(p,1);
     }
-    tickFreecam(p);
     if(int rate=activeOptions[Run]){
         vehicle_access::set_run_multiplier(p,rates[rate]);
         PED::SET_PED_MOVE_RATE_OVERRIDE(p,rates[rate]);
         runOwner=p;
     }
-    if (activeOptions[FreecamPause]) MISC::SET_TIME_SCALE(0.f);
-    else if(int scale=activeOptions[Slow])MISC::SET_TIME_SCALE(speeds[scale]);
+
     if(int density=activeOptions[Traffic]){
         VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(densities[density]);
         VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(densities[density]);
@@ -1423,7 +1443,8 @@ extern "C" __declspec(dllexport) int extraControl(int operation,int id,int optio
     if(operation==1)return activeOptions[id];
     if(operation!=0 && operation!=submit_action)return 0;
     const bool toggle=operation==submit_action && option==toggle_at_execution && features[id].toggle;
-    if ((!ready.load() && !(id==Nitro && (!option || (toggle && activeOptions[id].load())))) ||
+    const bool cameraControl = activeOptions[Freecam] && (id==FreecamPause || (id==Freecam && (!option || toggle)));
+    if ((!ready.load() && !cameraControl && !(id==Nitro && (!option || (toggle && activeOptions[id].load())))) ||
         (!toggle && (option<0 || option>=(std::max)(1,features[id].count))))return 0;
     const int result=enqueueAction(id*16+option);
     return operation==0 ? result==1 : result;
