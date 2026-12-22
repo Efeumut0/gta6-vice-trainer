@@ -66,7 +66,8 @@ bool is_wheel_blocked();
 
 void show_toast(const std::string& msg, double duration_s = 2.6);
 const ToastState& toast();
-void play_ui_sfx(const char* name); // "open", "close", "tick", "select"
+std::wstring ui_sfx_path(const char* name); // open, close, nav, page or play
+void play_ui_sfx(const char* name);
 
 void tick(double dt, bool wheel_open); // every frame, on the script fiber
 

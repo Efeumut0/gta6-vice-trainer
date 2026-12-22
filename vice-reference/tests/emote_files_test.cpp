@@ -44,6 +44,8 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 1) {
         const std::wstring real = argv[1];
         check(emotes::read_files(real) == static_cast<int>(all.size()), "every dance is in the real folder");
+        for (const char* name : {"open", "close", "nav", "page", "play"})
+            check(fs::exists(vi_rt::ui_sfx_path(name)), "a wheel sound is there", name);
         for (size_t i = 0; i < vi_rt::catalog().size(); ++i) {
             const auto& e = vi_rt::catalog()[i];
             for (const std::string& name : clips_of(e)) {

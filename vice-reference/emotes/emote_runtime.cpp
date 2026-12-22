@@ -1782,17 +1782,17 @@ void show_toast(const std::string& msg, double duration_s)
 
 const ToastState& toast() { return g_toast; }
 
+std::wstring ui_sfx_path(const char* name)
+{
+    return g_paths.ui_dir + L"fn\\sfx\\" + utf8_to_wide(name) + L".wav";
+}
+
 void play_ui_sfx(const char* name)
 {
-    if (!g_cfg.wheel_sfx || !name) return;
-    const std::wstring base = g_paths.ui_dir + L"fn\\sfx\\";
-    std::wstring f;
-    if (std::strcmp(name, "open") == 0) f = base + L"wheel_open.wav";
-    else if (std::strcmp(name, "close") == 0) f = base + L"wheel_close.wav";
-    else if (std::strcmp(name, "tick") == 0) f = base + L"wheel_tick.wav";
-    else if (std::strcmp(name, "select") == 0) f = base + L"wheel_select.wav";
-    if (!f.empty() && file_exists_w(f))
-        vi_pose::sfx_play(f, 0.55f);
+    if (!g_cfg.wheel_sfx) return;
+    const std::wstring file = ui_sfx_path(name);
+    if (file_exists_w(file))
+        vi_pose::sfx_play(file, 0.55f);
 }
 
 void play_emote(int catalog_idx, bool from_sync)

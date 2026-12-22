@@ -197,7 +197,7 @@ void close_wheel(bool pick)
     g_settle = true;
     g_settle_time = 0.25;
     if (pick && g_slot >= 0 && g_slot < emotes_on_page()) {
-        vi_rt::play_ui_sfx("select");
+        vi_rt::play_ui_sfx("play");
         vi_rt::play_emote(vi_rt::wheel_pages()[static_cast<size_t>(g_page)].emote_indices[static_cast<size_t>(g_slot)]);
         return;
     }
@@ -212,7 +212,7 @@ void turn_page(int by)
     g_page_t = g_seg_t = 0.0f;
     g_page_dir = by > 0 ? 1 : -1;
     if (g_slot >= emotes_on_page()) g_slot = -1;
-    vi_rt::play_ui_sfx("tick");
+    vi_rt::play_ui_sfx("page");
 }
 
 void point_at(float right, float up)
@@ -222,7 +222,7 @@ void point_at(float right, float up)
     const int slot = static_cast<int>((angle + kSlotAngle / 2) / kSlotAngle) % kSlots;
     if (slot == g_slot || slot >= emotes_on_page()) return;
     g_slot = slot;
-    vi_rt::play_ui_sfx("tick");
+    vi_rt::play_ui_sfx("nav");
 }
 
 // ---- drawing ----
