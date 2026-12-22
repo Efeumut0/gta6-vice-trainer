@@ -894,6 +894,7 @@
 {"Dans dosyaları mods klasörüne yazılamadı","Não foi possível gravar os arquivos das danças na pasta mods"},
 {"Dans dosyaları kurulamadı","Não foi possível instalar os arquivos das danças"},
 {"Bekliyor","Aguardando"},
+{"Dans dosyaları okunamadı. mods klasöründeki VIEmotes klasörünü sil, dans çarkını tekrar aç","Não foi possível ler os arquivos de dança. Apague a pasta VIEmotes em mods e ligue a roda de danças de novo"},
 {"VI Emotes modu ayrıca yüklü. İkisi birlikte çalışmaz, önce onu kaldır","O mod VI Emotes também está instalado. Os dois não funcionam juntos, remova-o primeiro"},
 {"DANSLAR","DANÇAS"},
 {"DANS SEÇ","ESCOLHA UMA DANÇA"},

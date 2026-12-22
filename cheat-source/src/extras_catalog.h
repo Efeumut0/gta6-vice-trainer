@@ -16,7 +16,7 @@ inline constexpr int tagged_results = 5, submit_action = 6, toggle_at_execution 
 inline constexpr int option_slots = 64; // a queued command is id * option_slots + option
 inline constexpr int not_supported = -25, already_done = -26, story_only = -27, search_running = -28;
 inline constexpr int no_strike_target = -29, strike_too_close = -30, drive_first = -31;
-inline constexpr int emote_files_missing = -32, emote_other_mod = -33;
+inline constexpr int emote_files_missing = -32, emote_other_mod = -33, emote_files_bad = -34;
 enum Id { Jump, Run, Launch, Step, Partner, Bring, Repair, Wash, Tyres, Flip, Boost, Stop, CarJump, Doors, Engine, Headlights, AutoRepair, Nearest, Kit, Stars, AllVitals, Clock, ShiftClock, FreezeClock, Slow, Weather, Gravity, Traffic, Peds, Scatter, Radio, Camera, Effects, RemoveTracker, DisableAlarm, Refuel, Nitro, ExplosiveAmmo, OneShotKill, Noclip, SelectVehicleTarget, ClearVehicleTarget, Freecam, FreecamTeleport, NoRagdoll, Relationship, CriminalRecord, RevealMap, DiscoverPlaces, RapidFire, FreecamPause,
     // New in this release, all marked experimental until they prove themselves.
     PoliceIgnore, ClearWanted, ClearHeat, NoRecoil, Airstrike, Invisible, Breath, SuperPowers, Training, BodyShape,

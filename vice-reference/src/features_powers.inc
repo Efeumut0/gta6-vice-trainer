@@ -152,30 +152,109 @@ void tickPowers(Ped p) {
     }
 }
 
+// ---- moving the body itself -----------------------------------------------------------------------
+// On foot the game's animation overwrites any velocity a frame later, so flight and walking on water hold the body
+// still and move it themselves, as no clip does. Walls and the ground are felt with rays (Riptide's rfly.cpp).
+void note(const char* format, ...) {
+    char line[200];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(line, sizeof(line), format, args);
+    va_end(args);
+    logLine(line);
+}
+constexpr float rootHeight = 1.f; // from the feet to the point the game calls the body's position
+struct Ray { bool hit = false; Vector3 at{}, normal{}; };
+bool raysWork() { return haveNatives({0x5CE1AA79C886F927ull, 0xAEF704E212175383ull}); }
+Ray castRay(Vector3 from, Vector3 to, Entity ignore) {
+    Ray ray;
+    if (!raysWork()) return ray;
+    const int probe = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(from, to, 1 | 16, ignore, 7);
+    if (probe <= 0) return ray;
+    alignas(16) uint64_t hit[2]{}, what[2]{};
+    alignas(16) Vector3 at{}, normal{};
+    const auto state = SHAPETEST::GET_SHAPE_TEST_RESULT(probe, reinterpret_cast<Any>(hit), reinterpret_cast<Any>(&at),
+        reinterpret_cast<Any>(&normal), reinterpret_cast<Any>(what), FALSE);
+    if (state == 2 && (hit[0] & 0xFF) && finitePosition(at) && finitePosition(normal)) ray = {true, at, normal};
+    return ray;
+}
+constexpr float noFloor = -100000.f;
+// Ground, roof or floor under `at`, looked for from `above` over it.
+float floorUnder(Ped p, Vector3 at, float above) {
+    const Ray down = castRay(vec(at.x, at.y, at.z + above), vec(at.x, at.y, at.z - 400.f), p);
+    return down.hit ? down.at.z : noFloor;
+}
+bool waterAt(Vector3 at, float& surface) {
+    alignas(16) float height[4]{};
+    const Vector3 from = vec(at.x, at.y, at.z + 3.f);
+    if (!WATER::GET_WATER_HEIGHT_NO_WAVES(from, reinterpret_cast<Any>(height)) &&
+        !(nativeExists(0xD77EC09603574DC0ull) && WATER::GET_WATER_HEIGHT(from, reinterpret_cast<Any>(height)))) return false;
+    surface = height[0];
+    return std::isfinite(surface);
+}
+// Where a step from `at` ends: stopped at walls and carried on along them. `speed` loses what went into the wall.
+Vector3 slide(Ped p, Vector3 at, Vector3 step, Vector3* speed = nullptr) {
+    constexpr float room = .55f;
+    for (int turn = 0; turn < 2; ++turn) {
+        const float length = distance(step, {});
+        if (length < 1e-4f) break;
+        const Vector3 way = vec(step.x / length, step.y / length, step.z / length);
+        float free = length;
+        Vector3 wall{};
+        for (const float height : {-.7f, 0.f, .7f}) {
+            const Vector3 from = vec(at.x, at.y, at.z + height);
+            const float reach = length + room;
+            const Ray ray = castRay(from, vec(from.x + way.x * reach, from.y + way.y * reach, from.z + way.z * reach), p);
+            if (!ray.hit || ray.normal.z > .6f) continue; // ground is the caller's
+            const float open = (std::max)(0.f, distance(ray.at, from) - room);
+            if (open < free) { free = open; wall = ray.normal; }
+        }
+        at = vec(at.x + way.x * free, at.y + way.y * free, at.z + way.z * free);
+        const float size = distance(wall, {});
+        if (free >= length || size < .5f) break;
+        wall = vec(wall.x / size, wall.y / size, wall.z / size);
+        const auto along = [&](Vector3 v) {
+            const float into = v.x * wall.x + v.y * wall.y + v.z * wall.z;
+            return into < 0.f ? vec(v.x - wall.x * into, v.y - wall.y * into, v.z - wall.z * into) : v;
+        };
+        step = along(vec(way.x * (length - free), way.y * (length - free), way.z * (length - free)));
+        if (speed) *speed = along(*speed);
+    }
+    return at;
+}
+void holdBody(Ped p) {
+    TASK::CLEAR_PED_TASKS_IMMEDIATELY(p, FALSE, FALSE);
+    ENTITY::FREEZE_ENTITY_POSITION(p, TRUE);
+}
+void setBody(Ped p, Vector3 at) {
+    ENTITY::FREEZE_ENTITY_POSITION(p, TRUE); // the game can let go of it
+    if (finitePosition(at)) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(p, at, FALSE, FALSE, FALSE, 0.f);
+}
+
 // ---- superhero flight ---------------------------------------------------------------------------
-// The game's physics carries the body: gravity off and a velocity along the camera. Should this build ignore the
-// velocity, the flight moves the frozen body itself, as no clip does (and then stops at the ground, not at walls).
 struct Hero {
-    bool flying = false, byHand = false, measured = false;
+    bool flying = false;
     Ped ped{};
-    Vector3 speed{}, last{};
-    float asked = 0.f, got = 0.f, heading = 0.f;
+    Vector3 speed{}, from{};
+    float heading = 0.f;
     ULONGLONG started = 0, upSince = 0;
     Clock_ clock;
 } hero;
 std::atomic<bool> heroStart{false};
 constexpr float heroCruise = 24.f, heroBoost = 85.f;
 bool heroFlying() { return hero.flying; }
-void endFlight(bool upright) {
+void endFlight(bool landed) {
     if (!hero.flying) return;
-    if (alive(hero.ped)) {
-        if (hero.byHand) ENTITY::FREEZE_ENTITY_POSITION(hero.ped, FALSE);
-        ENTITY::SET_ENTITY_HAS_GRAVITY(hero.ped, TRUE);
-        ENTITY::SET_ENTITY_ROTATION(hero.ped, vec(0, 0, hero.heading), 2, FALSE);
-        if (upright) ENTITY::SET_ENTITY_VELOCITY(hero.ped, vec(0, 0, 0));
-        guardFor(hero.ped, upright ? 1500 : 8000); // switched off in the air: the fall does not hurt
-    }
+    const Hero was = hero;
     hero = {};
+    if (!alive(was.ped)) return;
+    const Vector3 at = whereIs(was.ped);
+    ENTITY::SET_ENTITY_ROTATION(was.ped, vec(0, 0, was.heading), 2, FALSE);
+    ENTITY::FREEZE_ENTITY_POSITION(was.ped, FALSE);
+    if (!landed) ENTITY::SET_ENTITY_VELOCITY(was.ped, was.speed);
+    guardFor(was.ped, landed ? 1500 : 8000); // switched off in the air: the fall does not hurt
+    note("Hero flight: %s after %.1f s, %.0f m from the start", landed ? "landed" : "ended",
+          static_cast<float>(GetTickCount64() - was.started) * .001f, distance(at, was.from));
 }
 void tickHeroFlight(Ped p) {
     const bool on = activeOptions[HeroFlight] && p.valid() && !activeOptions[Noclip] && !freecam.cam && onFoot(p) &&
@@ -199,15 +278,18 @@ void tickHeroFlight(Ped p) {
         hero.ped = p;
         hero.started = now;
         hero.speed = vec(0, 0, start ? 9.f : 12.f);
-        hero.last = whereIs(p);
+        hero.from = whereIs(p);
         hero.heading = ENTITY::GET_ENTITY_HEADING(p);
-        ENTITY::SET_ENTITY_HAS_GRAVITY(p, FALSE);
+        holdBody(p);
         CAM::SHAKE_GAMEPLAY_CAM(static_cast<int>(gameHash("JOLT_SHAKE")), .3f);
+        note("Hero flight: up from %.1f %.1f %.1f, rays %d", hero.from.x, hero.from.y,
+              hero.from.z, int(raysWork()));
     }
-    const float dt = hero.clock.step(.2f);
+    const float dt = hero.clock.step(.1f);
     guardFor(p, 1000);
     float pitch = 0.f, yaw = 0.f;
-    if (!cameraRotation(pitch, yaw)) return;
+    const Vector3 at = whereIs(p);
+    if (!cameraRotation(pitch, yaw) || !finitePosition(at)) return;
     const bool taking = now - hero.started < 450; // the first moment goes straight up
     const float up = (in.up ? 1.f : 0.f) - (in.down ? 1.f : 0.f);
     Vector3 want = cameraStep(pitch, yaw, in.forward, in.side, up, in.boost ? heroBoost : heroCruise);
@@ -217,93 +299,103 @@ void tickHeroFlight(Ped p) {
         hero.speed = vec(hero.speed.x + (want.x - hero.speed.x) * blend, hero.speed.y + (want.y - hero.speed.y) * blend,
                          hero.speed.z + (want.z - hero.speed.z) * blend);
     }
-    const Vector3 at = whereIs(p);
-    if (!finitePosition(at)) return;
-    const float fast = distance(hero.speed, {}), height = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(p, FALSE);
-    if (!taking && height < 1.7f && hero.speed.z < -1.f) {
-        const bool hard = fast > 28.f;
-        endFlight(true);
-        if (hard) shockwave(p, fast);
-        return;
-    }
-    // Does the body follow the velocity it is given? Measured once, away from the ground.
-    if (!hero.byHand && !hero.measured && fast > 6.f && !taking && height > 3.f) {
-        hero.asked += fast * dt;
-        hero.got += distance(at, hero.last);
-        if (hero.asked > 12.f) {
-            hero.measured = true;
-            if (hero.got < hero.asked * .35f) {
-                hero.byHand = true;
-                ENTITY::FREEZE_ENTITY_POSITION(p, TRUE);
-                logLine("Hero flight: velocity ignored, moving the body itself");
-            }
+    const float fast = distance(hero.speed, {});
+    Vector3 to = slide(p, at, vec(hero.speed.x * dt, hero.speed.y * dt, hero.speed.z * dt), &hero.speed);
+    // The ground may rise under a level flight; looked for from as high as a steep slope could lift it.
+    float floor = floorUnder(p, vec(to.x, to.y, (std::max)(at.z, to.z)), .9f + std::hypot(to.x - at.x, to.y - at.y) * 1.4f);
+    if (float surface = 0.f; waterAt(to, surface) && surface < at.z + .5f) floor = (std::max)(floor, surface);
+    if (to.z < floor + rootHeight) {
+        to.z = floor + rootHeight;
+        if (!taking && hero.speed.z < -1.f) {
+            setBody(p, to);
+            endFlight(true);
+            if (fast > 28.f) shockwave(p, fast);
+            return;
         }
+        hero.speed.z = (std::max)(hero.speed.z, 0.f);
     }
-    hero.last = at;
+    if (fast < 1.5f && !taking) to.z += .25f * dt * std::cos(static_cast<float>(now % 100000) * .0022f); // a slow bob
     const float flat = std::hypot(hero.speed.x, hero.speed.y);
     const float turnTo = flat > 3.f ? std::atan2(-hero.speed.x, hero.speed.y) : yaw;
     hero.heading += std::remainder(turnTo - hero.heading, 6.2831853f) * (1.f - std::exp(-dt * 8.f));
     // Upright while hovering, stretched along the way at speed.
-    const float lean = std::clamp((fast - 8.f) / 26.f, 0.f, 1.f);
+    const float lean = taking ? 0.f : std::clamp((fast - 8.f) / 26.f, 0.f, 1.f);
     const float climb = fast > .1f ? std::asin(std::clamp(hero.speed.z / fast, -1.f, 1.f)) : 0.f;
+    setBody(p, to);
     ENTITY::SET_ENTITY_ROTATION(p, vec(lean * (climb - 1.45f), 0, hero.heading), 2, FALSE);
-    if (hero.byHand) {
-        float dz = hero.speed.z * dt;
-        if (dz < 0.f && height > 0.f) dz = (std::max)(dz, 1.2f - height);
-        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(p, vec(at.x + hero.speed.x * dt, at.y + hero.speed.y * dt, at.z + dz), FALSE, FALSE, FALSE, -1.f);
-    } else {
-        Vector3 give = hero.speed;
-        if (fast < 1.5f) give.z += .35f * std::sin(static_cast<float>(now % 100000) * .0022f); // a slow bob
-        ENTITY::SET_ENTITY_VELOCITY(p, give);
-    }
 }
 
 // ---- walking on water -----------------------------------------------------------------------------
-// The body is held at the surface and moved by the movement keys: there is no ground under it for the game to use.
-struct WaterHold { Ped ped{}; float heading = 0.f; ULONGLONG jumpUntil = 0; } waterHold;
+struct WaterHold {
+    Ped ped{};
+    float heading = 0.f, rise = 0.f, surface = 0.f; // rise: how fast a jump goes up, m/s
+    bool jumping = false, guessed = false;          // guessed: the game gave no height for this water
+    Clock_ clock;
+} waterHold;
+ULONGLONG waterTold = 0;
 void leaveWater() {
-    if (waterHold.ped.valid() && alive(waterHold.ped)) ENTITY::SET_ENTITY_HAS_GRAVITY(waterHold.ped, TRUE);
-    waterHold.ped = {};
+    if (!waterHold.ped.valid()) return;
+    if (alive(waterHold.ped)) ENTITY::FREEZE_ENTITY_POSITION(waterHold.ped, FALSE);
+    waterHold = {};
 }
 void tickWaterWalk(Ped p) {
     if (!activeOptions[WaterWalk] || !p.valid() || !onFoot(p) || ENTITY::IS_ENTITY_DEAD(p) || busyScreen() ||
         activeOptions[Noclip] || freecam.cam || hero.flying || powers.slam) { leaveWater(); return; }
     if (waterHold.ped.valid() && waterHold.ped != p) leaveWater();
-    const Vector3 at = whereIs(p);
-    alignas(16) float surface = 0.f;
-    if (!finitePosition(at) || !WATER::GET_WATER_HEIGHT_NO_WAVES(vec(at.x, at.y, at.z + 3.f), reinterpret_cast<Any>(&surface)) ||
-        !std::isfinite(surface)) { leaveWater(); return; }
-    const ULONGLONG now = GetTickCount64();
-    const float feet = at.z - 1.f, over = feet - surface;
-    const float height = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(p, FALSE);
     const bool holding = waterHold.ped.valid();
-    // From the shore, from swimming or from a fall onto it; not from a dive deep under.
-    const bool nearby = holding ? over < 1.2f && over > -2.5f : over < .25f && over > -2.5f;
-    if (!nearby || (height > 0.f && height < 1.15f && over > -.9f)) { leaveWater(); return; }
-    const MoveInput in = moveInput();
-    if (now < waterHold.jumpUntil) return;
-    if (in.up && holding && over > -.3f) {
+    const Vector3 at = whereIs(p);
+    if (!finitePosition(at)) { leaveWater(); return; }
+    const bool swimming = !holding && PED::IS_PED_SWIMMING(p);
+    float surface = 0.f;
+    bool guessed = false;
+    if (!waterAt(at, surface)) {
+        // No answer although you are in it: a swimmer's own height tells where the surface is.
+        if (holding && waterHold.guessed) surface = waterHold.surface;
+        else if (swimming) surface = at.z + .3f;
+        else { leaveWater(); return; }
+        guessed = true;
+    }
+    const float over = at.z - rootHeight - surface; // the feet above the water
+    // From the shore, from swimming or from a fall onto it; not from a dive deep under, not from a boat's deck.
+    if (over < -2.5f || over > (holding ? 4.f : .25f) ||
+        !(holding || swimming || ENTITY::IS_ENTITY_IN_WATER(p) || ENTITY::IS_ENTITY_IN_AIR(p))) {
         leaveWater();
-        waterHold.jumpUntil = now + 500;
-        const Vector3 v = ENTITY::GET_ENTITY_SPEED_VECTOR(p, FALSE);
-        ENTITY::SET_ENTITY_VELOCITY(p, vec(v.x, v.y, 6.f));
+        if (swimming && GetTickCount64() - waterTold > 10000) {
+            waterTold = GetTickCount64();
+            note("Water walk: swimming at %.2f, the water at %.2f is too far", at.z, surface);
+        }
         return;
     }
+    const float bottom = floorUnder(p, at, .5f);
+    if (bottom > surface - .35f && over < .5f) { leaveWater(); return; } // the shore, a pier, a boat ramp
     if (!holding) {
-        if (PED::IS_PED_SWIMMING(p)) TASK::CLEAR_PED_TASKS_IMMEDIATELY(p, FALSE, FALSE);
+        waterHold = {};
         waterHold.ped = p;
         waterHold.heading = ENTITY::GET_ENTITY_HEADING(p);
-        ENTITY::SET_ENTITY_HAS_GRAVITY(p, FALSE);
+        waterHold.clock.step();
+        holdBody(p);
+        note("Water walk: standing at %.1f %.1f, water %.2f%s, body %.2f, bottom %.1f", at.x,
+              at.y, surface, guessed ? " (guessed)" : "", at.z, bottom);
     }
+    waterHold.surface = surface;
+    waterHold.guessed = guessed;
+    const float dt = waterHold.clock.step(.1f);
+    const MoveInput in = moveInput();
+    if (in.up && !waterHold.jumping && over > -.1f) { waterHold.jumping = true; waterHold.rise = 5.5f; }
     float pitch = 0.f, yaw = 0.f;
     if (!cameraRotation(pitch, yaw)) return;
-    Vector3 go = cameraStep(0.f, yaw, in.forward, in.side, 0.f, 1.f);
-    const float pace = in.boost ? 8.f : 4.f;
-    if (go.x || go.y) {
-        waterHold.heading = std::atan2(-go.x, go.y);
-        ENTITY::SET_ENTITY_HEADING(p, waterHold.heading);
+    const Vector3 go = cameraStep(0.f, yaw, in.forward, in.side, 0.f, (in.boost ? 9.f : 4.f) * dt);
+    if (go.x || go.y) waterHold.heading = std::atan2(-go.x, go.y);
+    Vector3 to = slide(p, at, go);
+    if (waterHold.jumping) {
+        waterHold.rise -= 14.f * dt;
+        to.z = at.z + waterHold.rise * dt;
+        if (to.z <= surface + rootHeight) { to.z = surface + rootHeight; waterHold.jumping = false; }
+    } else {
+        to.z = at.z + std::clamp(surface + rootHeight - at.z, -4.f * dt, 6.f * dt);
     }
-    ENTITY::SET_ENTITY_VELOCITY(p, vec(go.x * pace, go.y * pace, std::clamp((.05f - over) * 6.f, -4.f, 6.f)));
+    setBody(p, to);
+    ENTITY::SET_ENTITY_ROTATION(p, vec(0, 0, waterHold.heading), 2, FALSE);
 }
 
 // ---- airstrike --------------------------------------------------------------------------------------

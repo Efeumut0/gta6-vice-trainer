@@ -2532,6 +2532,7 @@ void update_extra_result() {
         result==extras::strike_too_close?"Hedef sana çok yakın. Daha uzağa bak":
         result==extras::drive_first?"Önce sürmeye başla":
         result==extras::emote_files_missing?"Dans dosyaları yok. Dans çarkını tekrar aç":
+        result==extras::emote_files_bad?"Dans dosyaları okunamadı. mods klasöründeki VIEmotes klasörünü sil, dans çarkını tekrar aç":
         result==extras::emote_other_mod?"VI Emotes modu ayrıca yüklü. İkisi birlikte çalışmaz, önce onu kaldır":
         result==extras::duplicate_request?"Önceki istek hâlâ sürüyor":result==-1?"Karakter hazır değil":"Bu işlem şu anda kullanılamıyor";
     if (tagged && action>=0 && action<extras::Count)

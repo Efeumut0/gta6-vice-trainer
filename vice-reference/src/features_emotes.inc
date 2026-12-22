@@ -6,7 +6,7 @@ bool loading = false;
 std::atomic<ULONGLONG> menuSeen{0}; // when the trainer last said its menu is open
 
 int why(emotes::State state) {
-    return state == emotes::State::NoFiles ? emote_files_missing : state == emotes::State::OtherMod ? emote_other_mod : not_supported;
+    return state == emotes::State::NoFiles ? emote_files_missing : state == emotes::State::BadFiles ? emote_files_bad : state == emotes::State::OtherMod ? emote_other_mod : not_supported;
 }
 int start() {
     if (loading) return duplicate_request;

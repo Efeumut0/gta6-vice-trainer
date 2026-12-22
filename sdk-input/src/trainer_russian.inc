@@ -894,6 +894,7 @@
 {"Dans dosyaları mods klasörüne yazılamadı","Не удалось записать файлы танцев в папку mods"},
 {"Dans dosyaları kurulamadı","Не удалось установить файлы танцев"},
 {"Bekliyor","Ожидание"},
+{"Dans dosyaları okunamadı. mods klasöründeki VIEmotes klasörünü sil, dans çarkını tekrar aç","Не удалось прочитать файлы танцев. Удали папку VIEmotes в mods и снова включи колесо танцев"},
 {"VI Emotes modu ayrıca yüklü. İkisi birlikte çalışmaz, önce onu kaldır","Мод VI Emotes установлен отдельно. Вместе они не работают, сначала удали его"},
 {"DANSLAR","ТАНЦЫ"},
 {"DANS SEÇ","ВЫБЕРИ ТАНЕЦ"},

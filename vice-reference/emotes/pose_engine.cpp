@@ -3360,7 +3360,14 @@ void handle_bytes(vi_pose::Handle16 h, uint8_t out[16])
 
 namespace vi_pose {
 
-bool init(uintptr_t game_base, const std::vector<std::wstring>& poses_dirs, const std::wstring& ini_path, LogFn log_fn)
+void set_folders(const std::vector<std::wstring>& poses_dirs)
+{
+    g.poses_dirs = poses_dirs;
+    for (std::wstring& dir : g.poses_dirs)
+        if (!dir.empty() && dir.back() != L'\\') dir += L'\\'; // file names are added right after it
+}
+
+bool init(uintptr_t game_base, const std::wstring& ini_path, LogFn log_fn)
 {
     g_log_fn = log_fn;
     g_ready = false;
@@ -3396,7 +3403,6 @@ bool init(uintptr_t game_base, const std::vector<std::wstring>& poses_dirs, cons
     if (check_fn(kUiStateFn, "ui_state"))
         g.ui_state_ready = true;
 
-    g.poses_dirs = poses_dirs;
     g.ini_path = ini_path;
     load_arm_config();
     const bool audio_ok = g_music.available();

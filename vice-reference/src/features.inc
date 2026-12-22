@@ -22,8 +22,8 @@ bool available(Id id) {
     case Breath: return haveNatives({0xD7261ADD945BD73Aull});
     case DamageTaken: return damage::supported();
     case SuperPowers: return haveNatives({0x91692E90E3664484ull, knockedOutNative, 0xB68DFF497791C813ull, 0x8173B594DC070A03ull});
-    case HeroFlight: return haveNatives({0x91692E90E3664484ull, 0x5EF7C058F31248D7ull, 0x0121BBE16337CEB2ull, 0x5F709C16F2C4A451ull});
-    case WaterWalk: return haveNatives({0x5D9D3FC0230C96F5ull, 0x5EF7C058F31248D7ull, 0x91692E90E3664484ull});
+    case HeroFlight: return haveNatives({0x294E68AB82610485ull, 0x53E25C7ADC65CCAEull, 0x0121BBE16337CEB2ull});
+    case WaterWalk: return haveNatives({0x5D9D3FC0230C96F5ull, 0x294E68AB82610485ull, 0x53E25C7ADC65CCAEull});
     case VehicleArmour: return haveNatives({0x3BD903475A3C78C9ull, 0xCAEF901A142F5B16ull});
     case EnginePower: return haveNatives({0xAD41E5E73182066Bull});
     case TopSpeed: return haveNatives({0x8B353295CA526C73ull});

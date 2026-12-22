@@ -62,6 +62,12 @@ add_executable(selftest tests/selftest.cpp src/overlay.cpp src/console.cpp src/t
 target_link_libraries(selftest PRIVATE emotes minhook psapi)
 target_compile_options(selftest PRIVATE /EHa)
 
+# The emote wheel finds and reads its files: a made-up VIEmotes folder, and a real one when given as the argument
+add_executable(emote_files_test tests/emote_files_test.cpp src/vitals.cpp src/overlay.cpp src/console.cpp src/trace.cpp src/input.cpp src/spawn.cpp)
+set_target_properties(emote_files_test PROPERTIES CXX_STANDARD 20)
+target_link_libraries(emote_files_test PRIVATE emotes minhook psapi)
+target_compile_options(emote_files_test PRIVATE /EHa)
+
 # Plugin loading and hot reload with a stand-in plugin: build/Release/reloadtest.exe build/Release/testplugin.asi
 add_library(testplugin SHARED tests/testplugin.cpp)
 set_target_properties(testplugin PROPERTIES SUFFIX ".asi")

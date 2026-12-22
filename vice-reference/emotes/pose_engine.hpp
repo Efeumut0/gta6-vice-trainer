@@ -42,8 +42,8 @@ struct Handle16 {
     uint64_t b = 0;
 };
 
+void set_folders(const std::vector<std::wstring>& poses_dirs); // where the clips are; before init
 bool init(uintptr_t game_base,
-          const std::vector<std::wstring>& poses_dirs,
           const std::wstring& ini_path,
           LogFn log_fn);
 void shutdown();

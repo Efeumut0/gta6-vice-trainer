@@ -801,6 +801,7 @@
 {"Dans dosyaları mods klasörüne yazılamadı","The dance files could not be written to the mods folder"},
 {"Dans dosyaları kurulamadı","The dance files could not be installed"},
 {"Bekliyor","Waiting"},
+{"Dans dosyaları okunamadı. mods klasöründeki VIEmotes klasörünü sil, dans çarkını tekrar aç","The dance files could not be read. Delete the VIEmotes folder in mods, then switch the emote wheel on again"},
 {"VI Emotes modu ayrıca yüklü. İkisi birlikte çalışmaz, önce onu kaldır","The VI Emotes mod is installed as well. The two do not work together, remove it first"},
 {"DANSLAR","EMOTES"},
 {"DANS SEÇ","PICK A DANCE"},

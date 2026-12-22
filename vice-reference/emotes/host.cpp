@@ -75,11 +75,12 @@ emotes::State load() {
     if (other_mod()) return emotes::State::OtherMod;
     const std::wstring root = find_assets();
     if (root.empty()) return emotes::State::NoFiles;
-    if (!vi_pose::init(reinterpret_cast<uintptr_t>(gameBase()), {root + L"poses"}, root + L"vi-emotes-pose.ini", &platform::log)) {
+    if (!emotes::read_files(root)) return emotes::State::BadFiles; // before anything is hooked
+    if (!vi_pose::init(reinterpret_cast<uintptr_t>(gameBase()), root + L"vi-emotes-pose.ini", &platform::log)) {
         vi_pose::shutdown(); // whatever was hooked before it gave up
         return emotes::State::Failed;
     }
-    if (!vi_rt::init({root + L"rdr\\", root + L"ui\\"}) || !canvas::start()) {
+    if (!canvas::start()) {
         vi_rt::shutdown();
         vi_pose::shutdown();
         return emotes::State::Failed;
@@ -244,6 +245,11 @@ void want(bool on) {
     if (on && !g_running) g_state = State::Loading;
 }
 State state() { return g_state; }
+int read_files(const std::wstring& root) {
+    vi_pose::set_folders({root + L"poses\\"});
+    vi_rt::init({root + L"rdr\\", root + L"ui\\"});
+    return static_cast<int>(vi_rt::catalog().size());
+}
 State check() { return other_mod() ? State::OtherMod : find_assets().empty() ? State::NoFiles : State::Off; }
 
 void frame(const Frame& now) { g_frame = now; }

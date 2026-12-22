@@ -73,7 +73,7 @@ void larpMouseSettings(float& sensitivity,bool& invertY){sensitivity=1.f;invertY
 int groundState=-1; // -1: the default answer, 0: no ground yet, 1: ground at groundZ
 float groundZ=0.f;
 // The newer features' small world: only while newTest is on. Every call is noted; people and cars live in `things`.
-struct Thing { Vector3 at{}; bool car=false, dead=false, gone=false, gravity=true, safe=false, hidden=false; Vector3 speed{}; int launched=0; uint64_t population=0; Entity driver{}; };
+struct Thing { Vector3 at{}; bool car=false, dead=false, gone=false, gravity=true, safe=false, hidden=false, frozen=false; Vector3 speed{}; int launched=0; uint64_t population=0; Entity driver{}; };
 bool newTest=false;
 std::map<uint64_t,Thing> things;
 std::map<uint64_t,uint64_t> answers;        // what a call returns, when it matters
@@ -81,6 +81,7 @@ std::map<uint64_t,std::vector<uint64_t>> lastArgs;
 std::map<uint64_t,int> calls;
 float healthNow=100.f, vestNow=-1.f;
 bool overWater=false, playerInAir=false; float waterLevel=0.f, heightNow=0.f;
+float floorLevel=0.f, wallAt=1e6f; bool swimmingNow=false; Vector3 rayFrom{}, rayTo{}; // flat ground, a wall across the way north
 Vector3 strikeEnd{}; bool strikeHit=true;
 struct NearList { uint64_t head[2]{}; uint64_t count=0; uint64_t other[2]{}; Entity items[16]{}; } nearPeds, nearCars;
 static_assert(offsetof(NearList,items)==0x28);
@@ -238,6 +239,10 @@ bool newNative(uint64_t* cells){
     case 0x91692E90E3664484ull: if(t){std::memcpy(&t->speed,args+2,sizeof(t->speed));++t->launched;} return true;
     case 0x95BE623A0D24F67Eull: if(t)std::memcpy(cells,&t->speed,sizeof(t->speed)); return true;
     case 0x5EF7C058F31248D7ull: if(t)t->gravity=args[2]!=0; return true;
+    case 0x294E68AB82610485ull: if(t)t->frozen=args[2]!=0; return true;
+    case 0x53E25C7ADC65CCAEull: if(t)std::memcpy(&t->at,args+2,sizeof(t->at)); return true;
+    case 0xED6A4B3D621CD89Cull: cells[0]=swimmingNow; return true;
+    case 0x5CE1AA79C886F927ull: std::memcpy(&rayFrom,args,sizeof(rayFrom)); std::memcpy(&rayTo,args+2,sizeof(rayTo)); cells[0]=11; return true;
     case 0x3BD903475A3C78C9ull: if(t)t->safe=args[2]!=0; return true;
     case 0x37B27ED0E86B4B03ull: if(t)t->hidden=args[2]==0; return true;
     case 0x805BFB3500369134ull: cells[0]=t && !t->hidden; return true;
@@ -266,6 +271,13 @@ bool newNative(uint64_t* cells){
     case 0x60ED09180606D50Bull: if(t)t->speed.y=[]{float s;std::memcpy(&s,args+2,4);return s;}(); return true;
     case 0xC22B06F181160A27ull: cells[0]=9; return true;
     case 0xAEF704E212175383ull:
+        if(args[0]==11) {
+            const bool down=rayFrom.z>floorLevel && rayTo.z<=floorLevel, wall=rayFrom.y<wallAt && rayTo.y>=wallAt;
+            const Vector3 at=down?Vector3{rayFrom.x,rayFrom.y,floorLevel}:Vector3{rayFrom.x,wallAt,rayFrom.z}, normal=down?Vector3{0,0,1}:Vector3{0,-1,0};
+            *reinterpret_cast<uint64_t*>(args[1])=down||wall;
+            std::memcpy(reinterpret_cast<void*>(args[2]),&at,sizeof(at)); std::memcpy(reinterpret_cast<void*>(args[3]),&normal,sizeof(normal));
+            cells[0]=2; return true;
+        }
         *reinterpret_cast<BOOL*>(args[1])=strikeHit; std::memcpy(reinterpret_cast<void*>(args[2]),&strikeEnd,sizeof(strikeEnd));
         cells[0]=2; return true;
     case 0xF6740262543ACD06ull: cells[0]=stars; return true;
@@ -850,20 +862,35 @@ int main(){
     toggled(SuperPowers,0);
     things.erase(10); things.erase(11); things.erase(12); answers[0xDA47D31E9BE29968ull]=0;
 
-    // Hero flight: gravity off and up, along the camera, and down again with gravity back.
-    playerInAir=true; heightNow=20.f; things[1].at.z=20.f;
-    toggled(HeroFlight,1); check(!things[1].gravity && things[1].speed.z>5.f,HeroFlight,10);
-    heldKey='W'; pass(40); heldKey=0; check(things[1].speed.y>15.f,HeroFlight,11);
-    toggled(HeroFlight,0); check(things[1].gravity,HeroFlight,12);
-    pass(200); check(!things[1].safe,HeroFlight,13);
-    // Walking on water: held at the surface, let go on land and when off.
-    playerInAir=false; heightNow=0.f; overWater=true; waterLevel=10.f; things[1].at={0,0,11.f}; things[1].speed={};
-    toggled(WaterWalk,1); check(!things[1].gravity,WaterWalk,10);
-    heldKey='W'; pass(2); heldKey=0; check(things[1].speed.y>3.f && std::fabs(things[1].speed.z)<1.f,WaterWalk,11);
-    overWater=false; pass(1); check(things[1].gravity,WaterWalk,12);
-    overWater=true; pass(1); check(!things[1].gravity,WaterWalk,13);
-    toggled(WaterWalk,0); check(things[1].gravity,WaterWalk,14);
-    overWater=false; things[1].at={};
+    // Hero flight, from the ground: the body itself is moved (a velocity on foot does nothing), along the camera, stops
+    // at a wall, and lands. Nothing here moves by its velocity.
+    Thing& me=things[1];
+    me.at={0,0,1.f}; me.speed={}; floorLevel=0.f; wallAt=1e6f;
+    toggled(HeroFlight,1); check(me.frozen,HeroFlight,10);
+    pass(40); check(me.at.z>3.5f && me.at.z<9.f && me.frozen,HeroFlight,11);
+    const float up=me.at.z;
+    heldKey='W'; pass(60); check(me.at.y>10.f && std::fabs(me.at.z-up)<2.f,HeroFlight,12);
+    wallAt=me.at.y+5.f; pass(60); check(me.at.y<=wallAt-.5f && me.at.y>wallAt-1.f,HeroFlight,13);
+    heldKey=0; wallAt=1e6f; pass(60);
+    floorLevel=me.at.z+2.f; pass(1); check(std::fabs(me.at.z-(floorLevel-2.f))<.1f,HeroFlight,14); floorLevel=0.f; // under a roof: not up onto it
+    heldKey=VK_CONTROL; pass(200); heldKey=0; check(!me.frozen && me.at.z==1.f,HeroFlight,15);
+    toggled(HeroFlight,0); toggled(HeroFlight,1); pass(40); toggled(HeroFlight,0);
+    check(!me.frozen && me.safe && me.at.z>3.5f,HeroFlight,16); // off in the air: falls unhurt
+    pass(600); check(!me.safe,HeroFlight,17);
+    // Walking on water: lifted out of a swim, moved by the keys, a jump, and let go at the shore and when off.
+    playerInAir=false; swimmingNow=true; overWater=true; waterLevel=10.f; floorLevel=0.f; me.at={0,0,9.7f}; me.speed={};
+    toggled(WaterWalk,1); check(me.frozen,WaterWalk,10); swimmingNow=false;
+    pass(30); check(std::fabs(me.at.z-11.f)<.01f && me.at.y==0.f,WaterWalk,11);
+    heldKey='W'; pass(60); heldKey=0; check(me.at.y>2.f && std::fabs(me.at.z-11.f)<.01f,WaterWalk,12);
+    heldKey=VK_SPACE; pass(6); heldKey=0; check(me.at.z>11.4f && me.frozen,WaterWalk,13);
+    pass(120); check(std::fabs(me.at.z-11.f)<.01f,WaterWalk,14);
+    floorLevel=9.8f; pass(1); check(!me.frozen,WaterWalk,15);      // shallow: the ground carries you
+    pass(5); check(!me.frozen,WaterWalk,16);
+    floorLevel=0.f; pass(1); check(!me.frozen,WaterWalk,17);       // a boat's deck: neither in the water nor in the air
+    me.at.z=9.7f; overWater=false; swimmingNow=true; pass(1); swimmingNow=false; pass(30); // no height from the game
+    check(me.frozen && std::fabs(me.at.z-11.f)<.01f,WaterWalk,18);
+    toggled(WaterWalk,0); check(!me.frozen,WaterWalk,19);
+    overWater=false; me.at={}; me.speed={};
 
     // Airstrike: not on top of you, not into the sky, and 21 explosions on the spot.
     constexpr uint64_t explosion=0x6256DACF8290A709ull;
@@ -941,6 +968,7 @@ int main(){
     // The emote wheel loads in the background: the answer comes when it is there, or says what is missing.
     using emotes::State;
     emote_stub::missing=State::NoFiles; check(ask(EmoteWheel,1)==emote_files_missing && !extraControl(1,EmoteWheel,0),EmoteWheel,1);
+    emote_stub::missing=State::BadFiles; check(ask(EmoteWheel,1)==emote_files_bad,EmoteWheel,18);
     emote_stub::missing=State::OtherMod; check(ask(EmoteWheel,1)==emote_other_mod && emote_stub::now==State::Off,EmoteWheel,2);
     emote_stub::missing=State::Off;
     check(ask(EmoteWheel,1,3)==0 && emote_stub::now==State::Loading && !extraControl(1,EmoteWheel,0),EmoteWheel,3);

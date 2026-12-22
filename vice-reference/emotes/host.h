@@ -3,15 +3,17 @@
 #pragma once
 #include <windows.h>
 #include <cstdint>
+#include <string>
 
 namespace emotes {
 
-enum class State { Off, Loading, On, NoFiles, OtherMod, Failed };
+enum class State { Off, Loading, On, NoFiles, BadFiles, OtherMod, Failed };
 
 void start(HMODULE self); // registers the script fibers; call once, before the first game tick
 
 void want(bool on); // answers at once; state() tells how it went
 State state();
+int read_files(const std::wstring& root); // the dances found in a VIEmotes folder (ends with a backslash)
 State check();      // NoFiles or OtherMod when it cannot be switched on, else Off
 
 struct Frame {
