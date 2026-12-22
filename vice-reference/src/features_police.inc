@@ -164,6 +164,13 @@ void letStarsGo() {
     }
 }
 int startPoliceJob(Id id, Ped p) {
+    // Clearing the stars clears the heat too: it takes over a heat search that is still going.
+    if (id == ClearWanted && policeJob.step == PoliceJob::Heat && policeJob.id == ClearHeat) {
+        heat::stop = true;
+        heat::clearFound();
+        policeJob = {};
+        finishLater(ClearHeat, true);
+    }
     if (policeJob.step != PoliceJob::Idle) return duplicate_request;
     policeJob = {};
     policeJob.id = id;
@@ -214,6 +221,7 @@ void tickPoliceJob(Ped p) {
     if (heat::running) return;
     job.cleared += heat::clearFound();
     const Id id = job.id;
+    note("%s: %d police records cleared", id == ClearWanted ? "Clear wanted" : "Clear heat", job.cleared);
     const bool any = job.cleared > 0;
     job = {};
     finishLater(id, any || id == ClearWanted, already_done);

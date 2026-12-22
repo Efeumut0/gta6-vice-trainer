@@ -2535,8 +2535,12 @@ void update_extra_result() {
         result==extras::emote_files_bad?"Dans dosyaları okunamadı. mods klasöründeki VIEmotes klasörünü sil, dans çarkını tekrar aç":
         result==extras::emote_other_mod?"VI Emotes modu ayrıca yüklü. İkisi birlikte çalışmaz, önce onu kaldır":
         result==extras::duplicate_request?"Önceki istek hâlâ sürüyor":result==-1?"Karakter hazır değil":"Bu işlem şu anda kullanılamıyor";
+    if (tagged && action==extras::ClearHeat && result==extras::already_done) {
+        set_status(VICTORY_MENU_INFO,"Polisin elinde silinecek bilgi yok");
+        return;
+    }
     if (tagged && action>=0 && action<extras::Count)
-        set_status(VICTORY_MENU_BAD,"%s: %s",extras::features[action].label,why);
+        set_status(result==extras::already_done?VICTORY_MENU_INFO:VICTORY_MENU_BAD,"%s: %s",extras::features[action].label,why);
     else set_status(VICTORY_MENU_BAD,"%s",why);
 }
 

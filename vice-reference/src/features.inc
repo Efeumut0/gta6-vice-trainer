@@ -55,7 +55,9 @@ int applyNew(Id id, int opt, Ped p) {
     case ClearArea: {
         constexpr float radius[] = {30.f, 60.f, 120.f};
         constexpr int hops[] = {4, 10, 20};
-        if (!sweep(p, radius[opt], hops[opt], true, true)) return already_done;
+        const int gone = sweep(p, radius[opt], hops[opt], true, true);
+        note("Clear area: %d gone within %.0f m", gone, radius[opt]);
+        if (!gone) return already_done;
         break;
     }
     case Bodyguard: return guards::start(opt);

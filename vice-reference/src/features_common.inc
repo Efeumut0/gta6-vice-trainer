@@ -3,6 +3,14 @@
 // licenses/Riptide.txt), found on game build 1.0.2.1; every address is checked before use.
 constexpr uint64_t knockedOutNative = 0xF5B6A5D706FBD80Full; // TASK_KNOCKED_OUT (ped, float, BOOL permanently)
 
+void note(const char* format, ...) {
+    char line[200];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(line, sizeof(line), format, args);
+    va_end(args);
+    logLine(line);
+}
 template<class T, class Test> void eraseIf(std::vector<T>& list, Test test) {
     list.erase(std::remove_if(list.begin(), list.end(), test), list.end());
 }

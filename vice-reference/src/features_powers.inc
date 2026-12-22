@@ -20,6 +20,8 @@ void dropGuard() {
 }
 
 // ---- throwing people and cars -------------------------------------------------------------------
+// What the powers did, for the log: the menu only knows that the switch was turned.
+struct { int swings = 0, people = 0, cars = 0, thrown = 0, waves = 0; } powerCount;
 struct Launch { Entity target{}; Vector3 speed{}; bool person = false; int given = 0; ULONGLONG until = 0; };
 std::vector<Launch> launches;
 void launch(Entity e, Vector3 speed) {
@@ -38,6 +40,7 @@ void launch(Entity e, Vector3 speed) {
         ENTITY::SET_ENTITY_DYNAMIC(e, TRUE);
         PHYSICS::ACTIVATE_PHYSICS(e);
     }
+    ++(person ? powerCount.people : powerCount.cars);
     launches.push_back({e, speed, person, 0, GetTickCount64() + 700});
 }
 void tickLaunches() {
@@ -48,6 +51,7 @@ void tickLaunches() {
         if (l.person && !PED::IS_PED_RAGDOLL(l.target) && !ENTITY::IS_ENTITY_DEAD(l.target)) return false;
         if (!l.person) PHYSICS::ACTIVATE_PHYSICS(l.target);
         ENTITY::SET_ENTITY_VELOCITY(l.target, l.speed);
+        if (!l.given) ++powerCount.thrown;
         ++l.given;
         return false;
     });
@@ -58,6 +62,7 @@ bool ownCompany(Ped p, Entity e) { // the other lead and the cars you use
 void shockwave(Ped p, float speed) {
     const Vector3 at = whereIs(p);
     if (!finitePosition(at)) return;
+    ++powerCount.waves;
     const float k = std::clamp(speed / 30.f, .5f, 2.f), radius = 7.f + 8.f * k, force = 15.f * k;
     const auto hit = [&](Entity e) {
         if (ownCompany(p, e)) return;
@@ -87,6 +92,7 @@ bool barehanded(Ped p) {
     return !weapon || weapon == weaponUnarmed || weapon == weaponFists;
 }
 void punch(Ped p) {
+    ++powerCount.swings;
     const Vector3 at = whereIs(p), facing = ENTITY::GET_ENTITY_FORWARD_VECTOR(p);
     const Around nearby = lookAround(p, 5.f);
     const auto inFront = [&](Entity e, float reach) {
@@ -106,6 +112,13 @@ void punch(Ped p) {
 }
 bool heroFlying();
 void tickPowers(Ped p) {
+    static bool was = false;
+    if (const bool on = activeOptions[SuperPowers] != 0; on != was) {
+        was = on;
+        if (!on) note("Super powers: %d swings, %d people and %d cars picked, %d thrown, %d shockwaves",
+                      powerCount.swings, powerCount.people, powerCount.cars, powerCount.thrown, powerCount.waves);
+        powerCount = {};
+    }
     if (!activeOptions[SuperPowers] || !p.valid() || !onFoot(p) || ENTITY::IS_ENTITY_DEAD(p) || busyScreen() ||
         activeOptions[Noclip] || freecam.cam) { powers = {}; return; }
     const ULONGLONG now = GetTickCount64();
@@ -155,14 +168,6 @@ void tickPowers(Ped p) {
 // ---- moving the body itself -----------------------------------------------------------------------
 // On foot the game's animation overwrites any velocity a frame later, so flight and walking on water hold the body
 // still and move it themselves, as no clip does. Walls and the ground are felt with rays (Riptide's rfly.cpp).
-void note(const char* format, ...) {
-    char line[200];
-    va_list args;
-    va_start(args, format);
-    vsnprintf(line, sizeof(line), format, args);
-    va_end(args);
-    logLine(line);
-}
 constexpr float rootHeight = 1.f; // from the feet to the point the game calls the body's position
 struct Ray { bool hit = false; Vector3 at{}, normal{}; };
 bool raysWork() { return haveNatives({0x5CE1AA79C886F927ull, 0xAEF704E212175383ull}); }
@@ -236,7 +241,8 @@ struct Hero {
     bool flying = false;
     Ped ped{};
     Vector3 speed{}, from{};
-    float heading = 0.f;
+    float heading = 0.f, top = 0.f, metres = 0.f; // top, metres and held (a wall in the way) are for the log
+    int held = 0, frames = 0;
     ULONGLONG started = 0, upSince = 0;
     Clock_ clock;
 } hero;
@@ -253,8 +259,10 @@ void endFlight(bool landed) {
     ENTITY::FREEZE_ENTITY_POSITION(was.ped, FALSE);
     if (!landed) ENTITY::SET_ENTITY_VELOCITY(was.ped, was.speed);
     guardFor(was.ped, landed ? 1500 : 8000); // switched off in the air: the fall does not hurt
-    note("Hero flight: %s after %.1f s, %.0f m from the start", landed ? "landed" : "ended",
-          static_cast<float>(GetTickCount64() - was.started) * .001f, distance(at, was.from));
+    if (landed) activeOptions[HeroFlight] = 0; // the next press takes off again
+    note("Hero flight: %s after %.1f s, %.0f m flown, %.0f m from the start, %.0f m/s at most, held by walls %d of %d frames",
+         landed ? "landed" : "ended", static_cast<float>(GetTickCount64() - was.started) * .001f, was.metres,
+         distance(at, was.from), was.top, was.held, was.frames);
 }
 void tickHeroFlight(Ped p) {
     const bool on = activeOptions[HeroFlight] && p.valid() && !activeOptions[Noclip] && !freecam.cam && onFoot(p) &&
@@ -301,6 +309,11 @@ void tickHeroFlight(Ped p) {
     }
     const float fast = distance(hero.speed, {});
     Vector3 to = slide(p, at, vec(hero.speed.x * dt, hero.speed.y * dt, hero.speed.z * dt), &hero.speed);
+    const float moved = distance(to, at);
+    hero.top = (std::max)(hero.top, fast);
+    hero.metres += moved;
+    ++hero.frames;
+    hero.held += moved < fast * dt * .5f;
     // The ground may rise under a level flight; looked for from as high as a steep slope could lift it.
     float floor = floorUnder(p, vec(to.x, to.y, (std::max)(at.z, to.z)), .9f + std::hypot(to.x - at.x, to.y - at.y) * 1.4f);
     if (float surface = 0.f; waterAt(to, surface) && surface < at.z + .5f) floor = (std::max)(floor, surface);
@@ -430,6 +443,7 @@ void tickStrike(Ped p) {
         if (!hit || !finitePosition(end)) { strike = {}; return finishLater(Airstrike, false, no_strike_target); }
         if (distance(end, whereIs(p)) < 18.f) { strike = {}; return finishLater(Airstrike, false, strike_too_close); }
         strike.at = end;
+        note("Airstrike: %.0f m away", distance(end, whereIs(p)));
         strike.step = 1;
         strike.started = now;
         return;

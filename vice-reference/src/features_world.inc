@@ -14,7 +14,8 @@ constexpr uint64_t modifierNative = 0x0B7E27F3006D85F6ull; // timecycle modifier
 Hash held = 0, original = 0, modifier = 0;
 int modifierIndex = -1;
 float wind = -1.f, level = -.01f;
-ULONGLONG due = 0, modifierDue = 0;
+ULONGLONG due = 0, modifierDue = 0, tellDue = 0;
+int asked[4]{}; // weather, rain, snow, wind
 
 void force(Hash type) {
     MISC::_SET_WEATHER_TYPE_FROZEN(FALSE);
@@ -62,6 +63,18 @@ void tick() {
         if (!held) original = actual;
         if (type != held || actual != type) force(type);
         held = type;
+    }
+    // Two seconds after a change: what the game itself says it has now.
+    if (const int wanted[] = {weather, rain, snow, activeOptions[Wind]}; !std::equal(std::begin(wanted), std::end(wanted), asked)) {
+        std::copy(std::begin(wanted), std::end(wanted), asked);
+        tellDue = now + 2000;
+    } else if (tellDue && now >= tellDue) {
+        tellDue = 0;
+        float snowNow = 0.f;
+        if (snowCode()) peek(image() + 0x0AB46408, snowNow);
+        note("Weather: asked %08X, the game has %08X then %08X; rain %d, snow %d (level %.2f), wind %.1f, modifier %d of %d",
+             type, MISC::GET_PREV_WEATHER_TYPE_HASH_NAME(), MISC::GET_NEXT_WEATHER_TYPE_HASH_NAME(), rain, snow, snowNow,
+             MISC::GET_WIND_SPEED(), GRAPHICS::GET_TIMECYCLE_MODIFIER_INDEX(), modifierIndex);
     }
     const float blow = snow && snows[snow].wind >= 0.f && !activeOptions[Wind] ? snows[snow].wind : winds[activeOptions[Wind]];
     if (blow != wind) { MISC::SET_WIND_SPEED(blow); wind = blow; }
@@ -196,6 +209,7 @@ void create(Ped p) {
     PED::SET_PED_COMBAT_ATTRIBUTES(made, 5, TRUE);
     ownThings.push_back(made);
     team.push_back({made});
+    note("Bodyguard %d: made", int(team.size()));
     finishLater(Bodyguard, true);
 }
 void tick(Ped p) {

@@ -12,7 +12,10 @@ void tickInvisible(Ped p) {
     }
     if (!on || !p.valid() || GetTickCount64() < hiddenDue) return;
     hiddenDue = GetTickCount64() + 400; // the game shows the ped again after some scenes
-    if (ENTITY::IS_ENTITY_VISIBLE(p)) ENTITY::SET_ENTITY_VISIBLE(p, FALSE);
+    if (ENTITY::IS_ENTITY_VISIBLE(p)) {
+        ENTITY::SET_ENTITY_VISIBLE(p, FALSE);
+        if (hiddenPed != p) note("Invisible: hidden, the game says %s", ENTITY::IS_ENTITY_VISIBLE(p) ? "still visible" : "not visible");
+    }
     hiddenPed = p;
 }
 void tickBreath(Ped p) {

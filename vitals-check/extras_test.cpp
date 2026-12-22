@@ -798,6 +798,13 @@ int main(){
     int cleared=0;
     for(int i=0;i<3000 && !cleared;++i){Sleep(i>40?10:0);pass(1);cleared=extraControl(2,0,0);}
     check(cleared==ClearWanted+1,ClearWanted,cleared);
+    // Clearing the stars takes over a heat search instead of waiting for it.
+    answers[0x1D4867B52FB3052Eull]=5; stars=2;
+    check(extraControl(0,ClearHeat,0)==1,ClearHeat,2); pass(1); check(extraControl(0,ClearWanted,0)==1,ClearWanted,4); pass(1);
+    check(extraControl(2,0,0)==ClearHeat+1 && stars==0,ClearHeat,3);
+    cleared=0;
+    for(int i=0;i<3000 && !cleared;++i){Sleep(i>60?10:0);pass(1);cleared=extraControl(2,0,0);}
+    check(cleared==ClearWanted+1,ClearWanted,5);
     // A player who never wanted stars keeps the cap of zero.
     answers[0x1D4867B52FB3052Eull]=0;
     check(ask(ClearWanted,0,25)==0 && last(0x11DC91E6D75B42D3ull,0)==0,ClearWanted,3);
@@ -873,8 +880,8 @@ int main(){
     wallAt=me.at.y+5.f; pass(60); check(me.at.y<=wallAt-.5f && me.at.y>wallAt-1.f,HeroFlight,13);
     heldKey=0; wallAt=1e6f; pass(60);
     floorLevel=me.at.z+2.f; pass(1); check(std::fabs(me.at.z-(floorLevel-2.f))<.1f,HeroFlight,14); floorLevel=0.f; // under a roof: not up onto it
-    heldKey=VK_CONTROL; pass(200); heldKey=0; check(!me.frozen && me.at.z==1.f,HeroFlight,15);
-    toggled(HeroFlight,0); toggled(HeroFlight,1); pass(40); toggled(HeroFlight,0);
+    heldKey=VK_CONTROL; pass(200); heldKey=0; check(!me.frozen && me.at.z==1.f && !extraControl(1,HeroFlight,0),HeroFlight,15); // landed: off, so one press flies again
+    toggled(HeroFlight,1); pass(40); toggled(HeroFlight,0);
     check(!me.frozen && me.safe && me.at.z>3.5f,HeroFlight,16); // off in the air: falls unhurt
     pass(600); check(!me.safe,HeroFlight,17);
     // Walking on water: lifted out of a swim, moved by the keys, a jump, and let go at the shore and when off.
