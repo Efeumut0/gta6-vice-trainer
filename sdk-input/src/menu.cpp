@@ -150,9 +150,15 @@ std::string installed_transition;
 bool update_pending=false;
 void (*request_update)()=nullptr;
 
-struct Translation { std::string_view turkish; const char* english; };
+struct Translation { std::string_view turkish; const char* text; };
 constexpr Translation translations[] = {
 #include "trainer_english.inc"
+};
+constexpr Translation portuguese[] = {
+#include "trainer_portuguese.inc"
+};
+constexpr Translation russian[] = {
+#include "trainer_russian.inc"
 };
 // Lower case without Turkish marks, so "isinlan" finds "Işınlan" and "IŞINLAN".
 std::wstring search_fold(std::string_view utf8) {
@@ -169,7 +175,14 @@ std::wstring search_fold(std::string_view utf8) {
         case 0xDC: case 0xFC: ch=L'u'; break;
         case 0xD6: case 0xF6: ch=L'o'; break;
         case 0xC7: case 0xE7: ch=L'c'; break;
-        default: ch=static_cast<wchar_t>(std::towlower(ch)); break;
+        // Portuguese marks and the Russian Ё, so "nivel" finds "nível" and "еще" finds "ещё".
+        case 0xC0: case 0xC1: case 0xC2: case 0xC3: case 0xE0: case 0xE1: case 0xE2: case 0xE3: ch=L'a'; break;
+        case 0xC9: case 0xCA: case 0xE9: case 0xEA: ch=L'e'; break;
+        case 0xCD: case 0xED: ch=L'i'; break;
+        case 0xD3: case 0xD4: case 0xD5: case 0xF3: case 0xF4: case 0xF5: ch=L'o'; break;
+        case 0xDA: case 0xFA: ch=L'u'; break;
+        case 0x401: case 0x451: ch=0x435; break;
+        default: CharLowerBuffW(&ch,1); break;
         }
     }
     return wide;
@@ -343,9 +356,14 @@ bool types_text(unsigned vk) {
 }
 
 const char* VICTORY_MOD_CALL translate(const char* text) {
-    if(!text || !preferences.english) return text;
-    const auto it=std::ranges::find(translations,std::string_view(text),&Translation::turkish);
-    return it==std::end(translations) ? text : it->english;
+    if(!text || preferences.language==Turkish) return text;
+    const auto find=[text](const auto& table)->const char* {
+        const auto it=std::ranges::find(table,std::string_view(text),&Translation::turkish);
+        return it==std::end(table) ? nullptr : it->text;
+    };
+    const char* found=preferences.language==Portuguese ? find(portuguese) : preferences.language==Russian ? find(russian) : nullptr;
+    if(!found) found=find(translations); // a text without one of its own shows in English
+    return found ? found : text;
 }
 
 // What the keys pressed this frame type, through the active keyboard layout (Turkish letters too).
@@ -435,11 +453,17 @@ std::string key_name(unsigned encoded) {
     if(encoded & ModCtrl) prefix += "Ctrl + ";
     if(encoded & ModShift) prefix += "Shift + ";
     if(encoded & ModAlt) prefix += "Alt + ";
+    if(const unsigned held=pad_held(encoded)) prefix += base_key_name(held)+" + ";
     return prefix + base_key_name(base_key(encoded));
 }
 bool key_combo_pressed(const victory_mod_frame* frame, unsigned encoded, bool strict_unmodified) {
     const unsigned vk = base_key(encoded);
+    if(const unsigned held=pad_held(encoded)) // the two buttons of a pad combination come in either order
+        return (frame->key_pressed(vk) && frame->key_down(held)) || (frame->key_pressed(held) && frame->key_down(vk));
     if(!vk || !frame->key_pressed(vk)) return false;
+    if(pad_key(vk)) // the button alone stays quiet while it completes a combination
+        for(const auto& [id,other] : preferences.keys)
+            if(pad_held(other) && base_key(other)==vk && frame->key_down(pad_held(other))) return false;
     const unsigned want = modifiers(encoded);
     const bool ctrl = frame->key_down(VK_CONTROL) != 0;
     const bool shift = frame->key_down(VK_SHIFT) != 0;
@@ -590,7 +614,7 @@ void draw_notices(const victory_mod_frame* frame) {
         if (download_total) {
             const int percent = static_cast<int>(fraction * 100.0);
             char progress[96];
-            std::snprintf(progress, sizeof(progress), preferences.english ? " · %d%% (%.1f / %.1f MB)" : " · %%%d (%.1f / %.1f MB)",
+            std::snprintf(progress, sizeof(progress), preferences.language!=Turkish ? " · %d%% (%.1f / %.1f MB)" : " · %%%d (%.1f / %.1f MB)",
                 percent, download_received / 1048576.0, download_total / 1048576.0);
             line += progress;
         }
@@ -631,7 +655,11 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     const bool details = height >= 240.f;
     const size_t info_count = height >= 400.f ? (std::min)(size_t{3}, info_lines.size()) : 0;
     const float header = spacious ? 66.f : 39.f;
-    const float footerHeight = (portrait ? 36.f : 21.f) + (details ? 58.f : 0.f) + 19.f*info_count;
+    // Kept for the whole page once one of its rows is experimental, so the rows do not jump while selecting.
+    const bool warns = std::ranges::any_of(rows,[](const Row& row) { return items[row.item].callbacks.experimental!=0; });
+    const float warningSize = spacious ? 24.f : 15.f;
+    const float warningHeight = warns ? warningSize+(spacious ? 10.f : 5.f) : 0.f;
+    const float footerHeight = (portrait ? 36.f : 21.f) + (details ? 58.f : 0.f) + 19.f*info_count + warningHeight;
     const auto is_strip=[&](size_t i) {
         if(i>=rows.size()) return false;
         const auto& c=items[rows[i].item].callbacks;
@@ -794,10 +822,12 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
         const bool mark=i==selected;
         Hit rowHit{left+5,y-2,width-10,rowPitch+(mark ? extra : 0),rows[i].item,Hit::Activate,0};
         targets.push_back(rowHit);
-        if(!mark && rowHit.contains(pointer_x,pointer_y))
-            frame->draw_rect(rowHit.x,rowHit.y,rowHit.w,rowHit.h-1,headerBg);
+        const bool experimental=items[rows[i].item].callbacks.experimental!=0;
+        if(!mark && (experimental || rowHit.contains(pointer_x,pointer_y)))
+            frame->draw_rect(rowHit.x,rowHit.y,rowHit.w,rowHit.h-1,!experimental ? headerBg :
+                with_opacity(rowHit.contains(pointer_x,pointer_y) ? 0x5C3A63FF : 0x43294EFF,opacity));
         if(mark) {
-            frame->draw_rect(left+5,y-2,width-10,rowPitch+extra-1,with_opacity(0x234953FF,opacity));
+            frame->draw_rect(left+5,y-2,width-10,rowPitch+extra-1,with_opacity(experimental ? 0x74457CFF : 0x234953FF,opacity));
             frame->draw_rect(left+5,y-2,3,rowPitch+extra-1,coral);
         }
         const auto label=translate(items[rows[i].item].label.c_str());
@@ -820,6 +850,14 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
         const float vw=text_width(frame,value_size,val.c_str());
         const auto name=fit(label,name_size,vw ? rowRoom-vw-14 : rowRoom);
         draw_text(frame,x,y+rowGap/2,name_size,mark ? shell : 0xDCE8EBFF,name.c_str());
+        if(experimental) {
+            // The tag goes between the name and the value, where there is room for it.
+            const char* tag=translate("DENEYSEL");
+            const float tagSize=spacious ? 12.f : 10.f, tagWidth=text_width(frame,tagSize,tag);
+            const float tagX=x+text_width(frame,name_size,name.c_str())+10;
+            if(tagX+tagWidth<=x+rowRoom-(vw ? vw+14 : 0.f))
+                draw_text(frame,tagX,y+rowGap/2+(name_size-tagSize)/2+1,tagSize,0xF0ABFCFF,tag);
+        }
         if(!val.empty())draw_text(frame,valueRight-vw,y+rowGap/2,value_size,lagoon,val.c_str());
         if(stacked) {
             for(size_t n=0;n<lines.size();++n) {
@@ -865,6 +903,15 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     const float footer=top+panel_h-footerHeight;
     frame->draw_rect(left,footer,width,footerHeight,with_opacity(0x172E39FF,opacity));
     y=footer+(portrait ? 8.f : 3.f);
+    if(warns) {
+        if(selected>=begin && items[current.item].callbacks.experimental) {
+            const char* warning=translate("DENEYSEL! ÇALIŞMAYABİLİR");
+            const float measured=text_width(frame,warningSize,warning);
+            const float size=measured>room ? warningSize*room/measured : warningSize;
+            draw_text(frame,x,y,size,0xFF3B30FF,warning);
+        }
+        y+=warningHeight;
+    }
     if(details) {
         std::string rest=description;
         auto firstLine=fit(rest,15,room);
@@ -1091,9 +1138,16 @@ void save_preferences(Preferences next) {
 }
 void VICTORY_MOD_CALL setting_activate(void* user) {
     const auto& row=*static_cast<SettingRow*>(user);
+    if(const int which=choice_index(row.id); which>=0) {
+        auto next=preferences;
+        auto& value=next.choice[static_cast<size_t>(which)];
+        value=(value+1)%choices[which].count;
+        save_preferences(std::move(next));
+        return;
+    }
     if(row.id=="language") {
         auto next=preferences;
-        next.english=!next.english;
+        next.language=(next.language+1)%LanguageCount;
         status="Hazır";
         save_preferences(std::move(next));
     } else if(row.id=="opacity") {
@@ -1146,6 +1200,17 @@ void VICTORY_MOD_CALL setting_adjust(void* user,int direction,int,int repeat) {
         if(next.transparency!=preferences.transparency) save_preferences(std::move(next));
         return;
     }
+    if(row.id=="language" || choice_index(row.id)>=0) {
+        if(repeat) return;
+        auto next=preferences;
+        const int which=choice_index(row.id);
+        int& value=which<0 ? next.language : next.choice[static_cast<size_t>(which)];
+        const int count=which<0 ? static_cast<int>(LanguageCount) : choices[which].count;
+        value=(value+(direction<0 ? count-1 : 1))%count;
+        if(which<0) status="Hazır";
+        save_preferences(std::move(next));
+        return;
+    }
     if(speed_setting(row.id)) {
         auto next=preferences;
         auto& speed=speed_of(next,row.id);
@@ -1168,7 +1233,9 @@ void VICTORY_MOD_CALL setting_adjust(void* user,int direction,int,int repeat) {
 void VICTORY_MOD_CALL setting_value(void* user,char* out,size_t n) {
     const auto& row=*static_cast<SettingRow*>(user);
     if(row.id=="language") {
-        std::snprintf(out,n,"%s",preferences.english ? "English" : "Türkçe");
+        std::snprintf(out,n,"< %s >",language_names[preferences.language]);
+    } else if(const int which=choice_index(row.id); which>=0) {
+        std::snprintf(out,n,"< %s >",translate(choices[which].names[preferences.choice[static_cast<size_t>(which)]]));
     } else if(row.id=="opacity") {
         std::snprintf(out,n,"< %d%% >",preferences.transparency);
     } else if(row.id=="close_on_outside") {
@@ -1210,7 +1277,9 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
         item.visible=setting_visible; item.on_activate=setting_activate;
         if(row.id!="reset" && row.id!="update") item.value=setting_value;
         if(row.id=="language" || row.id=="opacity" || row.id=="close_on_outside" || row.id=="version_display" || row.id=="spam_protection" ||
-            row.id=="discord_presence" || row.id=="auto_update" || speed_setting(row.id)) item.on_adjust=setting_adjust;
+            row.id=="discord_presence" || row.id=="auto_update" || speed_setting(row.id) || choice_index(row.id)>=0) item.on_adjust=setting_adjust;
+        // New in this release.
+        item.experimental=choice_index(row.id)>=0 || row.id=="menu.toggle_pad";
         api_add_item(&item);
     };
     {
@@ -1226,7 +1295,7 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
         strip.active_tab=&settings_section;
         api_add_item(&strip);
     }
-    add("Dil","language","Menü dilini Türkçe ve İngilizce arasında değiştirir.");
+    add("Dil","language","Menünün dilini seçer.");
     add("Menü saydamlığı","opacity","Menü arka planının saydamlığını ayarlar.");
     add("Dışarı tıklayınca kapat","close_on_outside","Menü dışına tıklandığında trainer penceresini kapatır.");
     add("Sol alt bilgi yazısı","version_display","Menü kapalıyken sol alttaki mod menüsü ve sürüm yazısının görünümünü seçer.");
@@ -1234,36 +1303,24 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
     add("Discord durumu","discord_presence","Discord profilinde Grand Theft Auto VI ve Modded yazısını gösterir.");
     add("No clip hızı","noclip_speed","No clip uçuş hızı. Shift basılıyken üç katına çıkar; açıkken fare tekerleğiyle de değişir.");
     add("Free cam hızı","freecam_speed","Free cam hareket hızı. Shift basılıyken üç katına çıkar; açıkken fare tekerleğiyle de değişir.");
+    for(const auto& choice : choices) add(choice.label,choice.id,choice.description);
     if(request_update) {
         add("Otomatik güncelleme","auto_update","Açıkken trainer yeni sürümleri kendisi arar ve indirir. Kapalıyken yalnızca Güncellemeyi indir ile güncellenir.");
         add("Güncellemeyi indir","update","Yeni sürüm varsa indirir. Kurulum oyun kapandıktan sonra yapılır.");
     }
     section=ShortcutSettings;
     add("Tuşları sıfırla","reset","Menü tuşlarını varsayılana döndürür ve işlem kısayollarını kaldırır.");
-    for(auto control : controls) add(control.label,control.id,"Seç ve yeni tuşa bas (Ctrl/Shift/Alt kombinasyonu desteklenir).");
-    for(const auto& [id,label] : actions) add(label.c_str(),id,"Seç ve yeni tuşa bas. Kısayol, işlemin seçili değerini uygular (Ctrl/Shift/Alt desteklenir).");
+    for(auto control : controls) add(control.label,control.id,"Seç ve yeni tuşa bas. Ctrl/Shift/Alt ile veya kolda iki düğme birlikte de olur.");
+    for(const auto& [id,label] : actions) add(label.c_str(),id,"Seç ve yeni tuşa bas. Kısayol seçili değeri uygular. Ctrl/Shift/Alt ile veya kolda iki düğme birlikte de olur.");
 }
 
 void capture_key(const victory_mod_frame* frame) {
     // The frame that opened the capture is skipped (its Enter or click). Waiting for every key to be
     // released instead never ended on machines that report a key as held all the time, so only new
     // presses count: a key already held when the capture opened is not taken.
-    if(!capture_armed) { capture_armed=true; return; }
-    for(unsigned key=1;key<255;++key) {
-        if(!frame->key_pressed(key)) continue;
-        const bool is_action = capture_binding.starts_with("action.");
-        if(key==VK_ESCAPE) { capture_binding.clear(); status="Hazır"; return; }
-        // Shift, Ctrl and Alt start a combination (Ctrl + F3): pressing one first must not end the
-        // capture. Only "Büyük adım", a modifier itself by default, takes them alone.
-        const bool modifier=key==VK_SHIFT || key==VK_CONTROL || key==VK_MENU;
-        if(modifier && capture_binding!="menu.large_step") continue;
-        const bool remove=(key==VK_BACK || key==VK_DELETE) && is_action;
-        if(!remove && !allowed(key)) continue;
-        unsigned mods = 0;
-        if(frame->key_down(VK_CONTROL)) mods |= ModCtrl;
-        if(frame->key_down(VK_SHIFT)) mods |= ModShift;
-        if(frame->key_down(VK_MENU)) mods |= ModAlt;
-        const unsigned encoded = remove ? 0 : (modifier ? key : (mods | key)); // a lone modifier has no modifier of its own
+    static unsigned pad_first=0; // a pad button pressed alone so far: another one while it is held makes a combination
+    if(!capture_armed) { capture_armed=true; pad_first=0; return; }
+    const auto keep=[](unsigned encoded) {
         auto next=preferences;
         if(!next.set(capture_binding,encoded)) {
             api_set_status(VICTORY_MENU_BAD,translate("Bu tuş zaten atanmış"));
@@ -1272,6 +1329,36 @@ void capture_key(const victory_mod_frame* frame) {
         capture_binding.clear();
         status="Hazır";
         save_preferences(std::move(next));
+    };
+    for(unsigned key=PadFirst;key<=PadLast;++key) {
+        if(!frame->key_pressed(key)) continue;
+        if(pad_first && pad_first!=key && frame->key_down(pad_first)) {
+            const unsigned held=std::exchange(pad_first,0u);
+            keep(pad_combo(held,key));
+            return;
+        }
+        pad_first=key;
+    }
+    if(pad_first) {
+        if(!frame->key_down(pad_first)) keep(std::exchange(pad_first,0u)); // let go: that button alone
+        return;
+    }
+    for(unsigned key=1;key<255;++key) {
+        if(!frame->key_pressed(key)) continue;
+        const bool removable = capture_binding.starts_with("action.") || capture_binding=="menu.toggle_pad";
+        if(key==VK_ESCAPE) { capture_binding.clear(); status="Hazır"; return; }
+        // Shift, Ctrl and Alt start a combination (Ctrl + F3): pressing one first must not end the
+        // capture. Only "Büyük adım", a modifier itself by default, takes them alone.
+        const bool modifier=key==VK_SHIFT || key==VK_CONTROL || key==VK_MENU;
+        if(modifier && capture_binding!="menu.large_step") continue;
+        const bool remove=(key==VK_BACK || key==VK_DELETE) && removable;
+        if(!remove && !allowed(key)) continue;
+        unsigned mods = 0;
+        if(frame->key_down(VK_CONTROL)) mods |= ModCtrl;
+        if(frame->key_down(VK_SHIFT)) mods |= ModShift;
+        if(frame->key_down(VK_MENU)) mods |= ModAlt;
+        const unsigned encoded = remove ? 0 : (modifier ? key : (mods | key)); // a lone modifier has no modifier of its own
+        keep(encoded);
         return;
     }
 }
@@ -1283,6 +1370,7 @@ int VICTORY_MOD_CALL api_spam_protection_enabled() {
 int VICTORY_MOD_CALL api_setting_number(const char* id) {
     if(!id) return 0;
     if(!preferences_loaded) { preferences=load(file()); preferences_loaded=true; publish_preferences(); }
+    if(const int which=choice_index(id); which>=0) return preferences.choice[static_cast<size_t>(which)];
     return speed_setting(id) ? speed_of(preferences,id) : 0;
 }
 
@@ -1435,6 +1523,24 @@ void frame(const victory_mod_frame* frame) {
         return !capturing && !(open && (search_focused || text_item!=no_text_box) && types_text(base_key(preferences.key(key)))) &&
             key_combo_pressed(frame,preferences.key(key),false);
     };
+    // With the menu open a pad drives it: D-pad moves, A applies, B closes, LT/RT change the page, X is the large
+    // step. A button the player gave to something else keeps that job, and RB or LB held leaves the D-pad to combinations.
+    const auto pad_free=[&](unsigned vk) {
+        return open && !capturing && !frame->key_down(0xC7) && !frame->key_down(0xC8) &&
+            std::ranges::none_of(preferences.keys,[vk](const auto& entry){return entry.second==vk;});
+    };
+    const auto pad_pressed=[&](unsigned vk) { return frame->key_pressed(vk) && pad_free(vk); };
+    static Repeat pad_vertical, pad_horizontal;
+    const auto axis=[&](Repeat& state,unsigned negative,unsigned positive,bool vertical_axis,bool* repeat) {
+        if(const int step=axis_input(frame,state,static_cast<int>(base_key(negative)),static_cast<int>(base_key(positive)),repeat)) return step;
+        const unsigned back=vertical_axis ? 0xCBu : 0xCDu, forward=back+1;
+        Repeat& pad=vertical_axis ? pad_vertical : pad_horizontal;
+        if(!pad_free(back) || !pad_free(forward)) { pad={}; return 0; }
+        bool again=false;
+        const int step=axis_input(frame,pad,static_cast<int>(back),static_cast<int>(forward),&again);
+        if(step) *repeat=again;
+        return step;
+    };
     bool trace_selection=false;
     auto reset_interaction = [] {
         targets.clear(); horizontal={}; vertical={};
@@ -1450,7 +1556,7 @@ void frame(const victory_mod_frame* frame) {
         text_item=no_text_box;
         reset_interaction();
     };
-    if (pressed(Toggle) || (!capturing && frame->key_down(VK_CONTROL) && frame->key_pressed(VK_F5))) {
+    if (pressed(Toggle) || pressed(TogglePad) || pad_pressed(0xC4) || (!capturing && frame->key_down(VK_CONTROL) && frame->key_pressed(VK_F5))) {
         host::trace(open ? "event=close input=keyboard" : "event=open input=keyboard");
         if(open) {
             close_panel();
@@ -1618,6 +1724,19 @@ void frame(const victory_mod_frame* frame) {
         for(size_t i=0;i<items.size();++i) {
             if(!search_matches(items[i],query)) continue;
             const auto& c=items[i].callbacks;
+            // A row with a section no tab is named after (a question) is only found while it shows.
+            if(!items[i].section.empty() && items[i].binding_id.empty() && c.visible && c.visible!=setting_visible &&
+               std::ranges::none_of(items,[&](const Item& strip) {
+                   const auto& s=strip.callbacks;
+                   for(uint32_t t=0;s.tab_names && t<s.tab_count;++t)
+                       if(strip.owner==items[i].owner && s.tab_names[t] && items[i].section==s.tab_names[t]) return true;
+                   return false;
+               })) {
+                call_arguments arguments;
+                call_mod(items[i].owner,call::visible,&items[i].callbacks,c.user,&arguments);
+                if(faulted_owner) return;
+                if(!arguments.visible) continue;
+            }
             const auto same=std::ranges::find_if(suggestions,[&](const Suggestion& other) {
                 const Item& o=items[other.item];
                 return o.owner==items[i].owner && o.label==items[i].label && o.callbacks.on_activate==c.on_activate &&
@@ -1735,13 +1854,13 @@ void frame(const victory_mod_frame* frame) {
         if(!search_query.empty() && picked==std::string::npos) {
             bool held=false;
             const bool typing=search_focused && (types_text(base_key(preferences.key(Up))) || types_text(base_key(preferences.key(Down))));
-            const int step=typing ? axis_input(frame,vertical,VK_UP,VK_DOWN,&held) :
-                axis_input(frame,vertical,preferences.key(Up),preferences.key(Down),&held);
+            const int step=typing ? axis(vertical,VK_UP,VK_DOWN,true,&held) :
+                axis(vertical,preferences.key(Up),preferences.key(Down),true,&held);
             if(step && !suggestions.empty()) {
                 const size_t n=suggestions.size();
                 suggestion_selected=step<0 ? (suggestion_selected==0 ? n-1 : suggestion_selected-1) : (suggestion_selected+1)%n;
             }
-            if((frame->key_pressed(VK_RETURN) || pressed(Activate)) && suggestion_selected<suggestions.size()) picked=suggestion_selected;
+            if((frame->key_pressed(VK_RETURN) || pressed(Activate) || pad_pressed(0xC3)) && suggestion_selected<suggestions.size()) picked=suggestion_selected;
         }
         if(!search_query.empty() && picked==std::string::npos) {
             suggestion_refresh-=frame->delta_seconds;
@@ -1771,7 +1890,7 @@ void frame(const victory_mod_frame* frame) {
     if (wheel_steps && panel_bounds.w>0 && panel_bounds.contains(pointer_x,pointer_y))
         host::trace("event=scroll input=mouse direction="+std::string(wheel_steps>0 ? "up" : "down")+
             " ticks="+std::to_string(wheel_steps));
-    const int category_step = pressed(NextTab) - pressed(PreviousTab);
+    const int category_step = (pressed(NextTab) || pad_pressed(0xCA)) - (pressed(PreviousTab) || pad_pressed(0xC9));
     if (category_step && !faulted_owner && !rows.empty() &&
         items[rows.front().item].callbacks.tab_count && items[rows.front().item].callbacks.on_adjust) {
         const auto& item = items[rows.front().item];
@@ -1793,7 +1912,7 @@ void frame(const victory_mod_frame* frame) {
         const auto previous_selection = selected;
         selected = (std::min)(selected, rows.size() - 1);
         bool held=false;
-        int step=axis_input(frame,vertical,preferences.key(Up),preferences.key(Down),&held);
+        int step=axis(vertical,preferences.key(Up),preferences.key(Down),true,&held);
         bool activate=false;
         int adjust=0;
         const bool pointer_moved = hover_armed && (pointer_x != last_pointer_x || pointer_y != last_pointer_y) &&
@@ -1867,6 +1986,14 @@ void frame(const victory_mod_frame* frame) {
         if (step>0) {
             selected = (selected + 1) % rows.size();
         }
+        // A row that only shows text (a question above its answers) is passed over.
+        const auto heading=[&](size_t i) {
+            const auto& c=items[rows[i].item].callbacks;
+            return !c.tab_count && !c.on_activate && !c.on_adjust && !c.on_text && !c.value;
+        };
+        if (heading(selected)) activate=false;
+        for (size_t n=0; n<rows.size() && heading(selected); ++n)
+            selected = step<0 ? (selected==0 ? rows.size()-1 : selected-1) : (selected+1)%rows.size();
         if (selected != previous_selection) { clear_status(); text_item=no_text_box; }
         if (step || selected!=previous_selection) {
             trace_selection=true;
@@ -1879,9 +2006,9 @@ void frame(const victory_mod_frame* frame) {
         const victory_menu_item chosen=selected_item.callbacks;
         void* const owner=selected_item.owner;
         bool repeat = false;
-        const int keys=axis_input(frame,horizontal,preferences.key(Left),preferences.key(Right),&repeat);
+        const int keys=axis(horizontal,preferences.key(Left),preferences.key(Right),false,&repeat);
         const int direction=adjust ? adjust : keys;
-        const bool activate_selected=activate || pressed(Activate);
+        const bool activate_selected=activate || pressed(Activate) || pad_pressed(0xC3);
         if(direction || activate_selected) {
             const std::string item=" binding="+selected_item.binding_id+" label="+translate(selected_item.label.c_str());
             if (direction) host::trace("event=adjust input="+std::string(adjust ? "mouse" : "keyboard")+
@@ -1894,7 +2021,7 @@ void frame(const victory_mod_frame* frame) {
         if (direction && chosen.on_adjust) {
             call_arguments arguments;
             arguments.direction = direction;
-            arguments.large = frame->key_down(preferences.key(LargeStep)) ? 1 : 0;
+            arguments.large = frame->key_down(preferences.key(LargeStep)) || (frame->key_down(0xC5) && pad_free(0xC5)) ? 1 : 0;
             arguments.repeat = repeat ? 1 : 0;
             call_mod(owner, call::adjust, &chosen, chosen.user, &arguments);
         }

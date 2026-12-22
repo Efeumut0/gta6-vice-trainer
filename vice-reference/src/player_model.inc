@@ -18,6 +18,7 @@ constexpr uint64_t kHasModelLoaded = 0x622A2E49ED7C4747ull;
 constexpr uint64_t kSetModelAsNoLongerNeeded = 0xD742B065B5269106ull;
 constexpr uint64_t kSetEntityAsMissionEntity = 0xF7D1A79123E63D77ull;
 constexpr uint64_t kDeletePed = 0x066C9A3A33F10EBFull;
+constexpr uint64_t kReadyToRender = 0x273014C35F437051ull;
 constexpr uint64_t kDoesEntityExist = 0xD1F0E9882BD42914ull;
 constexpr uint64_t kSecondaryPlayerPed = 0xDA47D31E9BE29968ull;
 
@@ -84,8 +85,13 @@ void remove(Ped& p) {
 
 // Moves the player into `p`; true when PLAYER_PED_ID is `p` afterwards.
 bool become(Ped p) {
+    // A ped still loading its look, or moved in the same frame, crashed the game: give it time first (Riptide).
+    for (int i = 0; i < 40 && exists(p) && nativeExists(kReadyToRender) && !vh::invoke<BOOL>(kReadyToRender, p); ++i) WAIT(50);
+    WAIT(300);
+    if (!exists(p)) return false;
     const int player = vh::invoke<int>(kGetPlayerIndex);
     vh::invoke<BOOL>(kChangePlayerToPed, player, p, BOOL{FALSE}, BOOL{FALSE}, BOOL{FALSE});
+    for (int i = 0; i < 40 && PLAYER::PLAYER_PED_ID() != p; ++i) WAIT(50);
     return PLAYER::PLAYER_PED_ID() == p;
 }
 

@@ -284,7 +284,7 @@ static void preferences_interactions() {
     menu::api()->add_item(&action);
     int page=1;
     menu::api()->add_settings(&page,1);
-    if(menu::items.size()!=21) std::exit(26);
+    if(menu::items.size()!=25) std::exit(26); // the action, 12 general rows, reset, ten controls, its shortcut
     victory_mod_frame f{};
     f.width=1280;f.height=720;w=1280;h=720;
     f.draw_rect=rect; f.draw_text=text; f.measure_text=measure; f.delta_seconds=.1f;
@@ -295,10 +295,28 @@ static void preferences_interactions() {
     tick();
     menu::selected=1; // row 0 is the General / Shortcuts strip
     if(std::string(menu::api()->translate("Canı doldur"))!="Restore health") std::exit(27);
-    tick(VK_RETURN);
+    // English, Portuguese, Russian, Turkish and round again; left goes the other way.
+    for(const char* expected : {"Restaurar vida","Восстановить здоровье","Canı doldur","Restore health"}) {
+        tick(VK_RETURN);
+        if(std::string(menu::api()->translate("Canı doldur"))!=expected) std::exit(27);
+    }
+    tick(VK_LEFT);
     if(std::string(menu::api()->translate("Canı doldur"))!="Canı doldur") std::exit(27);
-    tick(VK_RETURN);
-    if(std::string(menu::api()->translate("Canı doldur"))!="Restore health") std::exit(27);
+    tick(VK_RIGHT);
+    if(menu::preferences.language!=menu_preferences::English) std::exit(27);
+    // A text only English has is shown in English, never in Turkish.
+    menu::preferences.language=menu_preferences::Russian;
+    if(std::string(menu::api()->translate("Bankada para öğesi bulunamadı"))!="No bank money item found") std::exit(110);
+    menu::preferences.language=menu_preferences::English;
+    // Speedometer, its place and the trip computer: named values, kept through a save.
+    menu::settings_section=0;menu::selected=9;
+    if(menu::api()->setting_number("speedometer")!=0 || menu::api()->setting_number("trip_computer")!=1) std::exit(111);
+    tick(VK_RIGHT);tick(VK_RIGHT);
+    if(menu::api()->setting_number("speedometer")!=2 || menu_preferences::load(menu_preferences::file()).choice[menu_preferences::Speedometer]!=2) std::exit(112);
+    tick(VK_RIGHT);
+    menu::selected=10;tick(VK_LEFT);
+    if(menu::api()->setting_number("speedometer")!=0 || menu::api()->setting_number("speedometer_place")!=3) std::exit(113);
+    tick(VK_RIGHT);
     menu::settings_section=0;menu::selected=2;
     tick(VK_RIGHT);
     if(menu::preferences.transparency!=10) std::exit(27);
@@ -313,7 +331,7 @@ static void preferences_interactions() {
     tick(VK_RIGHT);
     if(menu::settings_section!=1) std::exit(55);
 
-    menu::settings_section=1;menu::selected=11; // Shortcuts: strip, reset, nine controls, then the action.
+    menu::settings_section=1;menu::selected=12; // Shortcuts: strip, reset, ten controls, then the action.
     tick(VK_RETURN);
     tick();
     tick(VK_F5); // F5 is already assigned to opening the menu.
@@ -325,7 +343,7 @@ static void preferences_interactions() {
     tick('K');
     if(menu::open || activations!=before+1) std::exit(30);
     const auto saved=menu_preferences::load(menu_preferences::file());
-    if(!saved.english || saved.transparency!=10 || saved.key("action.heal")!='K') std::exit(31);
+    if(saved.language!=menu_preferences::English || saved.transparency!=10 || saved.key("action.heal")!='K') std::exit(31);
 
     tick(VK_F5);
     menu::settings_section=1;menu::selected=2;
@@ -335,7 +353,7 @@ static void preferences_interactions() {
     tick('P');
     if(menu::open || menu::preferences.key(menu_preferences::Toggle)!='P') std::exit(32);
     tick('P');
-    menu::settings_section=1;menu::selected=11;
+    menu::settings_section=1;menu::selected=12;
     tick(VK_RETURN);
     tick();
     tick(VK_BACK);
@@ -370,6 +388,43 @@ static void preferences_interactions() {
     if(menu::preferences.key("action.heal")!=(menu_preferences::ModCtrl|VK_XBUTTON1)) std::exit(56);
     const auto saved_mouse=menu_preferences::load(menu_preferences::file());
     if(saved_mouse.key("action.heal")!=(menu_preferences::ModCtrl|VK_XBUTTON1)) std::exit(55);
+    {
+        // Pad: one button is taken when it is let go, two held together make a combination.
+        constexpr int A=0xC3,B=0xC4,X=0xC5,Y=0xC6,RB=0xC7,LT=0xC9,RT=0xCA,Up=0xCB,Down=0xCC,Left=0xCD;
+        const auto combo=[](unsigned held,unsigned key){return menu_preferences::pad_combo(held,key);};
+        tick(VK_RETURN); tick();
+        heldKey=Y; tick(Y); if(menu::capture_binding.empty()) std::exit(120);
+        heldKey=0; tick(); if(menu::preferences.key("action.heal")!=unsigned(Y)) std::exit(121);
+        tick(VK_RETURN); tick();
+        heldKey=RB; tick(RB); tick(X);
+        heldKey=0; tick();
+        if(menu::preferences.key("action.heal")!=combo(RB,X) || !menu::capture_binding.empty()) std::exit(122);
+        if(menu::key_name(combo(RB,X))!="Pad RB + Pad X" ||
+           menu_preferences::load(menu_preferences::file()).key("action.heal")!=combo(RB,X)) std::exit(123);
+        // The open menu follows the pad: D-pad moves, B closes; RB + left on the D-pad opens it.
+        menu::settings_section=1;menu::selected=3;
+        tick(Down); if(menu::selected!=4) std::exit(124);
+        tick(Up); if(menu::selected!=3) std::exit(125);
+        tick(B); if(menu::open) std::exit(126);
+        tick(Left); if(menu::open) std::exit(127);
+        const int runs=activations;
+        tick(X); if(activations!=runs) std::exit(128); // X alone is not RB + X
+        heldKey=RB; tick(X); if(activations!=runs+1) std::exit(129);
+        tick(Left); heldKey=0; if(!menu::open) std::exit(130);
+        // A runs the selected row, but not while it is somebody's shortcut.
+        menu::settings_section=0;menu::selected=1;
+        tick(A); if(menu::preferences.language!=menu_preferences::Portuguese) std::exit(131);
+        menu::preferences.language=menu_preferences::English;
+        menu::settings_section=1;menu::selected=12;
+        tick(VK_RETURN); tick(); heldKey=A; tick(A); heldKey=0; tick();
+        const int with_a=activations; menu::settings_section=0;menu::selected=1;
+        tick(A); if(menu::preferences.language!=menu_preferences::English || menu::open==false || activations<with_a) std::exit(132);
+        tick(LT); tick(RT);
+        menu::settings_section=1;menu::selected=12;
+        // Back to the binding the rest of these checks use.
+        tick(VK_RETURN); tick(); heldKey=VK_CONTROL; tick(VK_XBUTTON1); heldKey=0;
+        if(menu::preferences.key("action.heal")!=(menu_preferences::ModCtrl|VK_XBUTTON1)) std::exit(133);
+    }
 
     menu::open=false;
     menu::configure_updates("0.14.2",nullptr);
@@ -443,7 +498,7 @@ static void preferences_interactions() {
     tick(VK_RIGHT);
     if(!menu::preferences.discord_presence || !menu::discord_presence_enabled() ||
        !menu_preferences::load(menu_preferences::file()).discord_presence) std::exit(52);
-    menu::settings_section=1;menu::selected=11;
+    menu::settings_section=1;menu::selected=12;
     tick(VK_RETURN);
     tick();
     heldKey=VK_CONTROL;
@@ -507,7 +562,83 @@ void external_compose_checks(){
     ec::finish(&half,&hc,1);
     if(half!=((128u<<24)|(8u<<16)|(16u<<8)|24u)) std::exit(94);
 }
+// A text-only row (a question) is never the selected one, and clicking it does not press its neighbour.
+static void question_checks(){
+    menu::items.clear();
+    menu::set_current(reinterpret_cast<void*>(1),"Menu");
+    static int yes=0,no=0,showing=1;
+    victory_menu_item item{}; item.struct_size=sizeof(item);
+    item.visible=[](void*){return showing;}; item.section="Question";
+    item.label="Question?"; menu::api()->add_item(&item);
+    item.label="Yes"; item.on_activate=[](void*){++yes;}; menu::api()->add_item(&item);
+    item.label="No"; item.on_activate=[](void*){++no;}; menu::api()->add_item(&item);
+    victory_menu_item other{}; other.struct_size=sizeof(other); other.label="Yes too"; other.on_activate=[](void*){};
+    menu::api()->add_item(&other);
+    victory_mod_frame f{}; f.width=1280;f.height=720; w=1280;h=720;
+    f.draw_rect=rect; f.draw_text=text; f.measure_text=measure; f.delta_seconds=.1f;
+    f.key_pressed=[](uint32_t k){return int(k==uint32_t(pressedKey));};
+    f.key_down=[](uint32_t k){return int(k==uint32_t(heldKey));};
+    menu::open=true;menu::selected=0;capture=false;
+    auto tick=[&]{menu::frame(&f);pressedKey=0;menu::pointer_input(-1,-1,false,0);};
+    tick(); if(menu::selected!=1) std::exit(100);
+    pressedKey=VK_RETURN;tick(); if(yes!=1 || no) std::exit(101);
+    pressedKey=VK_UP;tick(); if(menu::selected!=3) std::exit(102);
+    pressedKey=VK_DOWN;tick(); if(menu::selected!=1) std::exit(103);
+    for(const auto& t:menu::targets) if(t.kind==menu::Hit::Activate && t.item==0) {menu::pointer_input(t.x+2,t.y+2,true,0);break;}
+    tick(); if(yes!=1 || no) std::exit(104);
+    menu::search_query="yes"; tick(); if(menu::suggestions.size()!=2) std::exit(105);
+    showing=0; menu::suggestion_refresh=0; tick(); if(menu::suggestions.size()!=1) std::exit(106);
+    menu::search_query.clear();
+}
+// An experimental row: its tag beside the name, and the red warning at the bottom only while it is selected.
+static std::vector<std::pair<uint32_t,std::string>> drawn_lines;
+static void experimental_checks(){
+    menu::items.clear();
+    menu::set_current(reinterpret_cast<void*>(1),"Menu");
+    victory_menu_item item{}; item.struct_size=sizeof(item); item.on_activate=[](void*){};
+    item.label="Old"; menu::api()->add_item(&item);
+    item.label="New"; item.experimental=1; menu::api()->add_item(&item);
+    victory_mod_frame f{}; f.width=1920;f.height=1080; w=1920;h=1080; f.draw_rect=rect; f.measure_text=measure; f.delta_seconds=.1f;
+    f.draw_text=[](float,float,float,uint32_t color,const char* s){drawn_lines.emplace_back(color,s);};
+    f.key_pressed=[](uint32_t){return 0;}; f.key_down=[](uint32_t){return 0;};
+    const auto count=[&](size_t selected,std::string_view what,uint32_t color){
+        menu::open=true;menu::selected=selected;drawn_lines.clear();
+        menu::pointer_input(-1,-1,false,0);menu::frame(&f);
+        return std::ranges::count_if(drawn_lines,[&](const auto& line){return line.first==color && line.second.find(what)!=line.second.npos;});
+    };
+    const char* tag=menu::translate("DENEYSEL"); const char* warning=menu::translate("DENEYSEL! ÇALIŞMAYABİLİR");
+    if(count(0,tag,0xF0ABFCFF)!=1 || count(0,warning,0xFF3B30FF)!=0) std::exit(140);
+    if(count(1,tag,0xF0ABFCFF)!=1 || count(1,warning,0xFF3B30FF)!=1) std::exit(141);
+    menu::open=false; menu::items.clear();
+}
+// The three translated tables: no text twice, and the same number places in the same order as the Turkish text.
+static void translation_checks(){
+    const auto places=[](std::string_view s){
+        std::string out;
+        for(size_t i=0;i+1<s.size();++i) if(s[i]=='%') {
+            if(s[i+1]=='%') {++i;continue;}
+            const size_t end=s.find_first_of("sducfXz",i+1);
+            out+=s.substr(i,end==s.npos ? s.npos : end-i+1);
+            if(end==s.npos) break;
+            i=end;
+        }
+        return out;
+    };
+    const auto table=[&](const auto& list,const char* name){
+        std::vector<std::string_view> seen;
+        for(const auto& t:list) {
+            if(places(t.turkish)!=places(t.text)) {std::printf("%s: %s\n",name,t.text);std::exit(150);}
+            seen.push_back(t.turkish);
+        }
+        std::ranges::sort(seen);
+        if(std::ranges::adjacent_find(seen)!=seen.end()) {std::printf("%s twice: %s\n",name,std::ranges::adjacent_find(seen)->data());std::exit(151);}
+    };
+    table(menu::portuguese,"Portuguese"); table(menu::russian,"Russian");
+    for(const auto& t:menu::translations) if(places(t.turkish)!=places(t.text)) {std::printf("English: %s\n",t.text);std::exit(152);}
+}
 int main(){
+translation_checks();puts("Translated texts keep their number places");
+experimental_checks();puts("Experimental rows carry their tag and the red warning");
 for(int i=0;i<38;++i){menu::Item item{};item.label="Item "+std::to_string(i);item.owner_name="CHEAT MENU";menu::items.push_back(item);}
 std::vector<menu::Row> rows(38);for(size_t i=0;i<rows.size();++i){rows[i].item=i;strcpy_s(rows[i].value,"ON");}
 for(auto [width,height]:{std::pair{320,200},{640,360},{864,776},{1280,720},{1920,1080},{2560,1440}}){
@@ -525,6 +656,7 @@ for(auto [width,height]:{std::pair{320,200},{640,360},{864,776},{1280,720},{1920
     if(width==1280 && (panelWidth<629 || panelWidth>631))return 7;
     if(width>=1920 && panelWidth!=780)return 8;
 }
+question_checks();puts("A question row is passed over, hidden rows stay out of search");
 interactions();puts("Tabs, arrows, row actions, wheel, close, drag and reopen passed");
 search_interactions();puts("Search list, duplicate rows, page reveal, place answers and icons passed");
 preferences_interactions();puts("Language, shortcut capture, duplicate prevention, remapping and persistence passed");

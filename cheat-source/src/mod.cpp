@@ -6,9 +6,12 @@
 #include "vehicle_names.h"
 #include "weapon_catalog_names.h"
 #include "weapon_classes.h"
+#include "weapon_info.h"
 #include "extras_catalog.h"
+#include "last_cheats.h"
 #include "places_catalog.h"
 #include "ped_catalog.h"
+#include "speedometer.h"
 
 #include <algorithm>
 #include <array>
@@ -17,6 +20,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -617,60 +623,67 @@ void VICTORY_MOD_CALL money_value(void*, char* out, size_t size) {
     local_format(out, size, "<  %s  >", money);
 }
 
+// A deposit through the game's own transaction (PlayerVitals), so the money can be spent, withdrawn and transferred.
+// Writing the balance, as add_bank does, only changed what the game shows.
+bool bank_pending = false;
+int bank_max_add() {
+    return (std::min)(money_amount_max, remaining_to_limit(wallet.accounts, bank_limit));
+}
 void VICTORY_MOD_CALL bank_activate(void*) {
-    if (!VICTORY_GAME_API_HAS(game, add_bank) || !game->add_bank) {
-        set_status(VICTORY_MENU_BAD, "Bankaya para eklemek için gta6-mod-sdk.dll dosyasını güncelle");
+    static auto deposit = vitals_export<int (*)(int64_t)>("bankDeposit");
+    if (!deposit) deposit = vitals_export<int (*)(int64_t)>("bankDeposit");
+    if (!deposit) {
+        set_status(VICTORY_MENU_BAD, "Bankaya para eklemek için PlayerVitals.dll dosyasını güncelle");
         return;
     }
-    int64_t before = 0;
-    int64_t after = 0;
+    if (bank_pending) {
+        set_status(VICTORY_MENU_INFO, "Önceki işlem sürüyor");
+        return;
+    }
     if (!refresh_money_balance()) return;
-    const int amount = clamped_limited_amount(bank_amount, remaining_to_limit(wallet.accounts, bank_limit));
-    if (!amount) {
+    const int amount = clamped_limited_amount(bank_amount, bank_max_add());
+    if (amount <= 0) {
         set_status(VICTORY_MENU_INFO, "Banka bakiyesi zaten üst sınırda");
+        refresh_info();
         return;
     }
-    switch (game->add_bank(amount, &before, &after)) {
-    case VICTORY_GAME_PARTIAL:
-        set_status(VICTORY_MENU_BAD, "İşlem doğrulanamadı. Tekrar denemeden önce bakiyeyi kontrol et.");
-        break;
-    case VICTORY_GAME_OK: {
+    if (deposit(amount) != 1) {
+        set_status(VICTORY_MENU_BAD, "Para eklemek için hikâye moduna gir");
+        return;
+    }
+    bank_pending = true;
+    set_status(VICTORY_MENU_INFO, "Para bankaya yatırılıyor...");
+}
+void update_bank() {
+    if (!bank_pending) return;
+    static auto result = vitals_export<int (*)(int64_t*, int64_t*)>("bankDepositResult");
+    int64_t before = 0, after = 0;
+    const int done = result ? result(&before, &after) : -6;
+    if (!done) return;
+    bank_pending = false;
+    if (done == 1) {
         char before_text[48];
         char after_text[48];
         format_money(before_text, sizeof(before_text), before);
         format_money(after_text, sizeof(after_text), after);
-        set_status(VICTORY_MENU_GOOD, "Banka %s -> %s (ekrandaki tutar sonraki işlemde güncellenir)", before_text,
-            after_text);
-        break;
-    }
-    case VICTORY_GAME_UNAVAILABLE:
-        set_status(VICTORY_MENU_BAD, "Cüzdan bu oyun sürümünde kullanılamıyor (6AF783D4)");
-        break;
-    case VICTORY_GAME_NO_PLAYER:
-        set_status(VICTORY_MENU_BAD, "Para eklemek için hikâye moduna gir");
-        break;
-    case VICTORY_GAME_NOT_READY:
-        set_status(VICTORY_MENU_BAD, "Envanter henüz hazır değil. Biraz sonra tekrar dene");
-        break;
-    case VICTORY_GAME_NO_CASH_ITEM:
-        set_status(VICTORY_MENU_BAD, "Bankada para öğesi bulunamadı");
-        break;
-    case VICTORY_GAME_AT_LIMIT:
+        set_status(VICTORY_MENU_GOOD, "Banka %s -> %s", before_text, after_text);
+    } else if (done == -4) {
+        set_status(VICTORY_MENU_INFO, "Hesap şimdilik dolu. Oyunun hesap sınırı hikâyede ilerledikçe artar");
+    } else if (done == -7) {
         set_status(VICTORY_MENU_INFO, "Banka bakiyesi zaten üst sınırda");
-        break;
-    case VICTORY_GAME_FAULT:
-        set_status(VICTORY_MENU_BAD, "Banka hatası. Ayrıntılar gta6-mod-sdk.log dosyasında");
-        break;
-    default:
-        set_status(VICTORY_MENU_BAD, "Banka bakiyesi değiştirilemedi. Ayrıntılar gta6-mod-sdk.log dosyasında");
-        break;
+    } else {
+        set_status(VICTORY_MENU_BAD, done == -1 ? "Envanter henüz hazır değil. Biraz sonra tekrar dene" :
+            done == -2 ? "Oyun ödemeyi kabul etmedi" :
+            done == -5 ? "İşlem doğrulanamadı. Tekrar denemeden önce bakiyeyi kontrol et." :
+            done == -6 ? "Cüzdan bu oyun sürümünde kullanılamıyor (6AF783D4)" :
+            "Banka hatası. Bu oturumda tekrar deneme");
     }
     refresh_info();
 }
 
 void VICTORY_MOD_CALL bank_adjust(void*, int direction, int large, int) {
     const int step = large ? money_step_large : money_step_small;
-    const int max_add = (std::min)(money_amount_max, remaining_to_limit(wallet.accounts, bank_limit));
+    const int max_add = bank_max_add();
     bank_amount = clamped_limited_amount(clamped_limited_amount(bank_amount, max_add) + direction * step, max_add);
 }
 
@@ -679,7 +692,7 @@ void VICTORY_MOD_CALL bank_value(void*, char* out, size_t size) {
         return;
     }
     char money[48];
-    format_money(money, sizeof(money), clamped_limited_amount(bank_amount, remaining_to_limit(wallet.accounts, bank_limit)));
+    format_money(money, sizeof(money), clamped_limited_amount(bank_amount, bank_max_add()));
     local_format(out, size, "<  %s  >", money);
 }
 
@@ -775,6 +788,9 @@ std::string weapon_display_name(const victory_weapon_info& weapon) {
     case 0x74FBF8D2: return "Mini golf patası";
     case 0x6D3C24F6: return "Golf sopası (wedge)";
     case 0xF575FF13: return "Sustalı (standart)";
+    case 0xA13BCF8E: return "Taarruz tüfeği (hikâye sürümü)";
+    case 0x7F0243FE: return "Tabanca (hikâye sürümü)";
+    case 0xE33BF980: return "Pompalı tüfek (hikâye sürümü)";
     case 0x5DDF8E20: return "Güdümlü roketatar";
     }
     const char* raw = weapon.name;
@@ -873,6 +889,25 @@ void VICTORY_MOD_CALL weapon_value(void*, char* out, size_t size) {
 }
 void VICTORY_MOD_CALL weapon_activate(void*) { give_weapon_at(selected_weapon); }
 
+// What the game's catalog says about the selected weapon: class, maker, calibre and firing mode.
+const char* weapon_facts(uint32_t type) {
+    static char text[256];
+    const auto* info = weapon_info::find(type);
+    if (!info) return nullptr;
+    text[0] = 0;
+    for (const char* part : {info->cls, info->maker, info->caliber, info->fire}) {
+        if (!*part) continue;
+        const size_t used = std::strlen(text);
+        std::snprintf(text + used, sizeof(text) - used, "%s%s", used ? "  |  " : "", local_text(part));
+    }
+    return text[0] ? text : nullptr;
+}
+const char* VICTORY_MOD_CALL weapon_describe(void*) {
+    const uint32_t count = game->weapon_count();
+    victory_weapon_info weapon{};
+    return count && game->weapon_info(selected_weapon % count, &weapon) == VICTORY_GAME_OK ? weapon_facts(weapon.type) : nullptr;
+}
+
 // The Player page lists weapons by class (gta6master's classes); the home page keeps the whole list.
 int weapon_class = 0;
 uint32_t class_weapon = 0; // position inside the chosen class
@@ -920,6 +955,13 @@ void VICTORY_MOD_CALL class_weapon_value(void*, char* out, size_t size) {
     }
     local_format(out, size, "<  %s  (%u/%u)  >", weapon_display_name(weapon).c_str(),
         static_cast<unsigned>(class_weapon % members.size() + 1), static_cast<unsigned>(members.size()));
+}
+
+const char* VICTORY_MOD_CALL class_weapon_describe(void*) {
+    const auto members = class_members(weapon_class);
+    victory_weapon_info weapon{};
+    return !members.empty() && game->weapon_info(members[class_weapon % members.size()], &weapon) == VICTORY_GAME_OK
+        ? weapon_facts(weapon.type) : nullptr;
 }
 
 // The give runs on the game's next update; the game then equips through a deferred transaction.
@@ -1065,6 +1107,8 @@ void update_weapon_give(float delta) {
             set_status(VICTORY_MENU_INFO, "%s: kuşanma kontrol ediliyor...", weapon_display_name(weapon_checked).c_str());
         } else if (result == VICTORY_GAME_NO_PLAYER) {
             set_status(VICTORY_MENU_BAD, "Karakter henüz hazır değil");
+        } else if (result == VICTORY_GAME_REFUSED) {
+            set_status(VICTORY_MENU_BAD, "%s: oyun bu silahı vermedi", weapon_display_name(weapon_checked).c_str());
         } else {
             set_status(VICTORY_MENU_BAD, "%s verilirken hata oluştu. Silah verme kapatıldı (gta6-mod-sdk.log)",
                 weapon_display_name(weapon_checked).c_str());
@@ -1197,11 +1241,21 @@ void VICTORY_MOD_CALL spawn_enter_value(void*, char* out, size_t size) {
     local_format(out, size, "%s", local_text(spawn_enter_vehicle ? "AÇIK" : "KAPALI"));
 }
 
+int extra_control(int operation, int id=0, int option=0);
+// The menu asks for a description only while its row is selected and the menu is open, so this keeps the
+// see-through preview of that car alive; it goes when the calls stop.
+void preview_vehicle(int index) {
+    static int (*preview)(int, int) = nullptr;
+    if (!preview) preview = vitals_export<int (*)(int, int)>("vehiclePreview");
+    if (preview) preview(spawn_category, index);
+}
+
 const char* VICTORY_MOD_CALL spawn_describe(void*) {
     if (vehicle_spawn_vitals_ready()) {
         const int count = vehicle_spawn_control(1, spawn_category, 0);
         if (count > 0) {
             const int idx = (spawn_item_index % count + count) % count;
+            if (extra_control(1, extras::VehiclePreview)) preview_vehicle(idx);
             const int kmh = vehicle_spawn_control(7, spawn_category, idx);
             if (kmh > 0) {
                 static char desc_buf[200];
@@ -1741,7 +1795,15 @@ constexpr row rows[] = {
         extra_row_apply<extras::ExplosiveAmmo>, nullptr, extra_row_value<extras::ExplosiveAmmo>, nullptr, nullptr},
     {"Tek atışta öldürme", "Nişan alınan karakterleri tek atışta öldürür.",
         extra_row_apply<extras::OneShotKill>, nullptr, extra_row_value<extras::OneShotKill>, nullptr, nullptr},
+    {extras::features[extras::NoRecoil].label, extras::features[extras::NoRecoil].description,
+        extra_row_apply<extras::NoRecoil>, nullptr, extra_row_value<extras::NoRecoil>, nullptr, nullptr},
     {"Aranma modu", wanted_descriptions[0], wanted_activate, wanted_adjust, wanted_value, wanted_describe, nullptr},
+    {extras::features[extras::PoliceIgnore].label, extras::features[extras::PoliceIgnore].description,
+        extra_row_apply<extras::PoliceIgnore>, nullptr, extra_row_value<extras::PoliceIgnore>, nullptr, nullptr},
+    {extras::features[extras::ClearWanted].label, extras::features[extras::ClearWanted].description,
+        extra_row_apply<extras::ClearWanted>, nullptr, extra_row_value<extras::ClearWanted>, nullptr, nullptr},
+    {extras::features[extras::ClearHeat].label, extras::features[extras::ClearHeat].description,
+        extra_row_apply<extras::ClearHeat>, nullptr, extra_row_value<extras::ClearHeat>, nullptr, nullptr},
     {"Para ekle", "Seçtiğin tutarı nakde ekler. Görevler aşırı yüksek tutarları reddedebilir.", money_activate,
         money_adjust, money_value, nullptr, nullptr},
     {"Bankaya para ekle", "Seçtiğin tutarı banka hesabına ekler.", bank_activate,
@@ -1749,7 +1811,7 @@ constexpr row rows[] = {
     {"Depoya para ekle", "Seçtiğin tutarı ev içi depoya (stash) ekler.", stash_activate,
         stash_adjust, stash_value, nullptr, nullptr},
     {"Silah ver", "Seçtiğin silahı verir. Shift ile listede onar onar ilerlersin.", weapon_activate,
-        weapon_adjust, weapon_value, nullptr, nullptr},
+        weapon_adjust, weapon_value, weapon_describe, nullptr},
     {"Eşya ver", "Seçili eşyadan bir adet envantere eklemeyi dener.", supply_activate<supplies>, supply_adjust<supplies>, supply_value<supplies>, nullptr, nullptr},
     {"Ekipman ver", "Seçili ekipmanı envantere eklemeyi dener.", supply_activate<equipment>, supply_adjust<equipment>, supply_value<equipment>, nullptr, nullptr},
     {"Konumu kaydet", "Sağ/sol ile yuva seç. Enter ile konumu bu oturum için kaydet.", save_spot, select_slot, slot_name, nullptr, nullptr},
@@ -1763,7 +1825,8 @@ constexpr const char* page_names[] = {"Ana menü", "Hareket", "Araç", "Oyuncu",
 constexpr const char* home_binding_ids[]={
     "action.heal","action.restore_stamina","action.refill_focus","action.focus_lock","action.stamina_lock",
     "action.waypoint","action.god","action.ammo","action.rapid_fire","action.jam","action.explosive_ammo","action.one_shot_kill",
-    "action.wanted_mode","action.money","action.bank","action.stash",
+    "action.no_recoil","action.wanted_mode","action.police_ignore","action.clear_wanted","action.clear_heat",
+    "action.money","action.bank","action.stash",
     "action.give_weapon","action.give_item","action.give_equipment","action.save_position",
     "action.load_position","action.undo_teleport","action.skyfall","action.set_time",
 };
@@ -1773,11 +1836,17 @@ static_assert(std::size(home_binding_ids)==std::size(rows));
 constexpr int home_row_pages[]={
     extras::Player,extras::Player,extras::Player,extras::Player,extras::Player,
     extras::Movement,extras::Player,extras::Player,extras::Player,extras::Player,extras::Player,extras::Player,
-    extras::Player,extras::Player,extras::Player,extras::Player,
+    extras::Player,extras::Player,extras::Player,extras::Player,extras::Player,
+    extras::Player,extras::Player,extras::Player,
     -1,extras::Player,extras::Player,extras::Movement,
     extras::Movement,extras::Movement,extras::Movement,extras::World,
 };
 static_assert(std::size(home_row_pages)==std::size(rows));
+// Home rows that belong to a new, experimental feature.
+constexpr bool home_row_experimental(size_t index) {
+    const std::string_view id=home_binding_ids[index];
+    return id=="action.no_recoil" || id=="action.police_ignore" || id=="action.clear_wanted" || id=="action.clear_heat";
+}
 struct CategoryRow { const row* entry; int page; };
 std::array<CategoryRow,std::size(rows)> category_rows{};
 int VICTORY_MOD_CALL category_visible(void* u){
@@ -1991,7 +2060,7 @@ void poll_ped_swap(float delta) {
 
 std::array<ExtraRow, extras::Count> extra_rows{};
 int pending_extra = -1;
-int extra_control(int operation, int id=0, int option=0) {
+int extra_control(int operation, int id, int option) {
     using Control = int (*)(int,int,int);
     static Control control = nullptr;
     if (!control) {
@@ -2181,6 +2250,128 @@ const char* VICTORY_MOD_CALL vehicle_target_description(void*) {
 int VICTORY_MOD_CALL extra_visible(void* u) {
     return extras::features[static_cast<ExtraRow*>(u)->id].page==current_page;
 }
+// ---------------------------------------------------------------------------
+// Carry on with the last session's cheats
+// ---------------------------------------------------------------------------
+last_cheats::Session last_session;
+bool last_session_started = false;
+constexpr int question_page = -1; // current_page while the question is up: no category's rows show
+
+std::filesystem::path last_cheats_file() {
+    wchar_t folder[32768];
+    const DWORD size = GetEnvironmentVariableW(L"LOCALAPPDATA", folder, static_cast<DWORD>(std::size(folder)));
+    if (!size || size >= std::size(folder)) return {};
+    return std::filesystem::path(folder) / L"GTA6ViceTrainer" / L"last_cheats.ini";
+}
+
+struct LastCheatsPort final : last_cheats::Port {
+    last_cheats::State current() override {
+        using namespace last_cheats;
+        State state{};
+        state[God] = game->god_mode && game->god_mode();
+        state[Ammo] = game->unlimited_ammo && game->unlimited_ammo();
+        state[Jam] = jam_supported() && game->jam_guns && game->jam_guns();
+        // Setting the stars borrows Never wanted for a moment.
+        state[Wanted] = wanted_reset.target >= 0 ? wanted_reset.previous : game->wanted_mode ? game->wanted_mode() : 0;
+        state[Stamina] = vitals(4) != 0;
+        state[Focus] = focus_lock_state() > 0;
+        for (int i = 0; i < SlotCount; ++i)
+            if (entries[i].extra >= 0) state[i] = extra_control(1, entries[i].extra);
+        return state;
+    }
+    bool in_world() override { return extra_control(extras::in_world) == 1; }
+    bool seated() override { return player_seated(); }
+    bool blocked(int which) override {
+        if (which != last_cheats::Wanted) return false;
+        victory_wanted_status status{};
+        return wanted_reset.target >= 0 || (game->wanted_mode() == VICTORY_WANTED_NORMAL &&
+            last_session.saved()[which] == VICTORY_WANTED_HIDE_IDENTITY &&
+            (game->wanted_status(&status) != VICTORY_GAME_OK || status.police_engaged));
+    }
+    void apply(int which, int value) override {
+        using namespace last_cheats;
+        switch (which) {
+        case God: if (game->set_god_mode) game->set_god_mode(1); return;
+        case Ammo: if (game->set_unlimited_ammo) game->set_unlimited_ammo(1); return;
+        case Jam: if (jam_supported()) game->set_jam_guns(1); return;
+        case Wanted: if (game->set_wanted_mode) game->set_wanted_mode(static_cast<victory_wanted_mode>(value)); return;
+        case Stamina: if (!vitals(4)) vitals(3); return;
+        case Focus: if (focus_lock_state() == 0 && game->set_focus_lock) game->set_focus_lock(1); return;
+        default: break;
+        }
+        const int id = entries[which].extra;
+        if (!extras::features[id].toggle) extra_rows[id].choice = value;
+        submit_extra(id, value);
+    }
+    bool save(const last_cheats::State& state) override {
+        const auto path = last_cheats_file();
+        if (path.empty()) return false;
+        std::error_code error;
+        std::filesystem::create_directories(path.parent_path(), error);
+        auto temporary = path;
+        temporary += L".tmp";
+        std::ofstream output(temporary, std::ios::trunc | std::ios::binary);
+        output << last_cheats::write(state);
+        output.close();
+        if (output && MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+        std::filesystem::remove(temporary, error);
+        return false;
+    }
+    void finished(int on, int asked) override {
+        char text[160];
+        local_format(text, sizeof(text), on == asked ? "Son hileler açıldı (%d/%d)" :
+            "Son hilelerin bir kısmı açılamadı (%d/%d açık)", on, asked);
+        const auto tone = on == asked ? VICTORY_MENU_GOOD : VICTORY_MENU_BAD;
+        menu->set_status(tone, text);
+        if (menu->notify && !menu->is_open()) menu->notify(tone, text);
+    }
+} last_cheats_port;
+
+bool question_open() { return last_session_started && last_session.phase() == last_cheats::Session::Ask; }
+int VICTORY_MOD_CALL question_visible(void*) { return question_open(); }
+int VICTORY_MOD_CALL category_strip_visible(void*) { return current_page != question_page; }
+void answer_question(bool yes) {
+    if (!question_open()) return;
+    last_session.answer(yes, last_cheats_port.current());
+    if (current_page == question_page) current_page = extras::Home;
+    if (!yes) set_status(VICTORY_MENU_INFO, "Hileler kapalı başladı");
+    else if (last_cheats_port.in_world()) set_status(VICTORY_MENU_INFO, "Son hileler açılıyor...");
+    else set_status(VICTORY_MENU_INFO, "Oyuna girince son hileler kendiliğinden açılacak");
+}
+void VICTORY_MOD_CALL answer_yes(void*) { answer_question(true); }
+void VICTORY_MOD_CALL answer_no(void*) { answer_question(false); }
+void VICTORY_MOD_CALL question_count(void*, char* out, size_t size) {
+    local_format(out, size, "%d hile", last_cheats::active(last_session.saved()));
+}
+// The cheats a yes brings back, by name.
+const char* VICTORY_MOD_CALL question_describe(void*) {
+    static std::string text;
+    text.clear();
+    const auto& saved = last_session.saved();
+    for (int i = 0; i < last_cheats::SlotCount; ++i) {
+        if (!saved[i]) continue;
+        if (!text.empty()) text += ", ";
+        text += local_text(last_cheats::label(i));
+        const int extra = last_cheats::entries[i].extra;
+        if (extra >= 0 && !extras::features[extra].toggle)
+            text += std::string(" ") + local_text(extras::features[extra].choices[saved[i]]);
+    }
+    return text.c_str();
+}
+void update_last_session(float delta) {
+    if (!last_session_started) {
+        last_session_started = true;
+        std::string text;
+        if (const auto path = last_cheats_file(); !path.empty()) {
+            std::ifstream input(path, std::ios::binary);
+            text.assign(std::istreambuf_iterator<char>(input), {});
+        }
+        last_session.start(last_cheats::read(text), last_cheats_port.current());
+        if (question_open()) current_page = question_page;
+    }
+    last_session.tick(delta, last_cheats_port);
+}
+
 void update_extra_result() {
     const bool tagged=extra_control(extras::tagged_results,0,1)==1;
     const int reply=extra_control(tagged ? extras::tagged_results : 2);
@@ -2236,6 +2427,13 @@ void update_extra_result() {
         result==-14?"Sürücü koltuğu artık boş değil":
         result==extras::freecam_off?"Önce free cam'i aç":result==extras::level_limit?"Suç sicili zaten sınırda (0-3)":
         result==extras::relationship_locked?"İlişki puanı şu anda değiştirilemiyor":
+        result==extras::not_supported?"Bu oyun sürümünde desteklenmiyor":
+        result==extras::already_done?"Zaten istediğin durumda":
+        result==extras::story_only?"Bunun için Jason veya Lucia olmalısın":
+        result==extras::search_running?"Önceki işlem hâlâ sürüyor":
+        result==extras::no_strike_target?"Kameranın baktığı yerde hedef bulunamadı":
+        result==extras::strike_too_close?"Hedef sana çok yakın. Daha uzağa bak":
+        result==extras::drive_first?"Önce sürmeye başla":
         result==extras::duplicate_request?"Önceki istek hâlâ sürüyor":result==-1?"Karakter hazır değil":"Bu işlem şu anda kullanılamıyor";
     if (tagged && action>=0 && action<extras::Count)
         set_status(VICTORY_MENU_BAD,"%s: %s",extras::features[action].label,why);
@@ -2263,7 +2461,24 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
     section.tab_names=page_names;
     section.tab_count=settings_available ? extras::PageCount : extras::Settings;
     section.active_tab=&current_page;
+    section.visible=category_strip_visible;
     menu->add_item(&section);
+    // Shown instead of every other row until it is answered (see update_last_session).
+    last_session_started=false;
+    victory_menu_item question{};
+    question.struct_size=sizeof(question);
+    question.visible=question_visible;
+    question.section="Son hileler"; // no category: search finds these only while they show
+    question.label="En son açık olan hilelerle devam edilsin mi?";
+    menu->add_item(&question);
+    question.describe=question_describe;
+    question.label="Evet, son hilelerle devam et";
+    question.on_activate=answer_yes; question.value=question_count;
+    menu->add_item(&question);
+    question.label="Hayır, hileler kapalı başla";
+    question.on_activate=answer_no; question.value=nullptr; question.describe=nullptr;
+    question.description="Hiçbir hile açılmaz. İstediklerini menüden açabilirsin.";
+    menu->add_item(&question);
     for (const row& entry : rows) {
         victory_menu_item item{};
         item.struct_size = sizeof(item);
@@ -2277,6 +2492,7 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
         item.section = page_names[extras::Home];
         item.user = const_cast<row*>(&entry);
         item.binding_id=home_binding_ids[&entry-rows];
+        item.experimental=home_row_experimental(&entry-rows);
         menu->add_item(&item);
     }
     // The same rows on their own pages, sharing the home row's state and shortcut.
@@ -2295,6 +2511,7 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
         item.visible = category_visible;
         item.section = page_names[home_row_pages[index]];
         item.user = &category_rows[index];
+        item.experimental=home_row_experimental(index);
         menu->add_item(&item);
         if (entry.on_activate==stash_activate) { // after the stash row: weapons by class
             victory_menu_item cls{}; cls.struct_size=sizeof(cls);
@@ -2307,6 +2524,7 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
             give.label="Silah ver";
             give.description="Seçili sınıftaki silahı verir. Shift ile listede onar onar ilerlersin.";
             give.on_activate=class_weapon_activate; give.on_adjust=class_weapon_adjust; give.value=class_weapon_value;
+            give.describe=class_weapon_describe;
             give.visible=player_page_visible;
             give.binding_id="action.give_class_weapon"; give.section=page_names[extras::Player];
             menu->add_item(&give);
@@ -2319,7 +2537,8 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
             rest<extras::SelectVehicleTarget ? rest : rest+2;
         if (!extras::vehicle_access_enabled && i==extras::RemoveTracker) continue;
         bool startsAtNormal = i==extras::Run || i==extras::Weather || i==extras::Slow || i==extras::Gravity ||
-            i==extras::Traffic || i==extras::Peds;
+            i==extras::Traffic || i==extras::Peds || i==extras::EnginePower || i==extras::TopSpeed ||
+            i==extras::Rain || i==extras::Snow || i==extras::Wind || i==extras::BodyShape;
         auto& state=extra_rows[i];state={i,startsAtNormal ? 1 : 0};
         const auto& spec=extras::features[i];
         if (spec.page == extras::Home) continue;
@@ -2330,6 +2549,7 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
         const auto binding="action.extra."+std::to_string(i);
         item.binding_id=binding.c_str();
         if (i==extras::SelectVehicleTarget) item.describe=vehicle_target_description;
+        item.experimental=spec.experimental;
         menu->add_item(&item);
         if (i==extras::ClearVehicleTarget) {
             victory_menu_item cat_item{}; cat_item.struct_size = sizeof(cat_item);
@@ -2380,6 +2600,37 @@ void VICTORY_MOD_CALL on_load(const victory_mod_host_api* host) {
     host->log(VICTORY_MOD_LOG_INFO, line);
 }
 
+// The speedometer, when the settings turn it on. The numbers change ten times a second: the overlay repaints
+// whenever what is drawn changes.
+int number_setting(const char* id) {
+    return menu->struct_size >= offsetof(victory_menu_api, setting_number) + sizeof(menu->setting_number) && menu->setting_number
+        ? menu->setting_number(id) : 0;
+}
+void draw_speedometer(const victory_mod_frame* frame) {
+    using Telemetry = int (*)(float*, int);
+    static Telemetry telemetry = nullptr;
+    if (!telemetry) telemetry = vitals_export<Telemetry>("vehicleTelemetry");
+    if (!telemetry) return;
+    static bool reading = false;
+    const int unit = number_setting("speedometer");
+    if (!unit) {
+        if (reading) telemetry(nullptr, 0);
+        reading = false;
+        return;
+    }
+    reading = true;
+    static speedometer::Reading shown;
+    static ULONGLONG next = 0;
+    float now[8]{};
+    if (telemetry(now, 8) != 1) { next = 0; return; }
+    if (GetTickCount64() >= next) {
+        next = GetTickCount64() + 100;
+        shown = {now[0], now[1], now[2], now[3], now[4], now[5], now[6], now[7]};
+    }
+    speedometer::draw(frame, shown, unit == 2, number_setting("speedometer_place"), number_setting("trip_computer") != 0,
+        {local_text("Yol"), local_text("Süre"), local_text("Ortalama"), local_text("En yüksek"), local_text("Yakıt"), local_text("Motor")});
+}
+
 void VICTORY_MOD_CALL on_frame(const victory_mod_frame* frame) {
     if (!game || !menu) {
         frame->draw_text(24.0f, 24.0f, 20.0f, 0xFF7A7AFF, local_text("GTA 6 Vice Trainer için daha yeni bir SDK gerekiyor"));
@@ -2424,8 +2675,10 @@ void VICTORY_MOD_CALL on_frame(const victory_mod_frame* frame) {
         }
     }
     update_extra_result();
+    update_last_session(delta);
     update_wanted_reset();
     update_weapon_give(delta);
+    update_bank();
     update_waypoint_teleport(delta);
     update_place_teleport(delta);
     update_supply(delta);
@@ -2437,6 +2690,7 @@ void VICTORY_MOD_CALL on_frame(const victory_mod_frame* frame) {
             world_hour_read = true;
         }
     }
+    draw_speedometer(frame);
     if (!menu->is_open()) {
         info_timer = 0.0f;
         return;

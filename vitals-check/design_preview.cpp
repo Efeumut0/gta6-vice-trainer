@@ -1,6 +1,7 @@
 #include "menu.cpp"
 #include "../cheat-source/src/extras_catalog.h"
 #include "../cheat-source/src/places_catalog.h"
+#include "../cheat-source/src/speedometer.h"
 #include <fstream>
 namespace host {
 void enter_mod(void*){} void leave_mod(){} void fault_mod(void*) noexcept {}
@@ -68,6 +69,16 @@ int main(){
     menu::suggestion_selected=1;
     menu::selected=1;menu::draw_panel(&frame,rows,{"Nakit $240     Banka $1,500","Konum  134.0, 218.5, 12.0"},extras::features[0].description);
     save("work/menu-search-preview.bmp",image,bits,width,height);
+    // The speedometer: each corner, with and without the trip computer.
+    rect(0,0,width,height,0x4A5F52ff);
+    frame.height=1080;
+    { auto shot=frame; shot.width=width; shot.height=height;
+      const speedometer::Labels labels{"Yol","Süre","Ortalama","En yüksek","Yakıt","Motor"};
+      const speedometer::Reading r{38.f,52.f,24.f,12480.f,731.f,.62f,27.8f,.14f};
+      speedometer::draw(&shot,r,false,speedometer::BottomRight,true,labels);
+      speedometer::draw(&shot,r,true,speedometer::TopRight,false,labels); }
+    frame.height=height;
+    save("work/speedometer-preview.bmp",image,bits,width,height);
     // Every icon, as the list draws them.
     rect(0,0,width,height,0x101E2Aff);
     int k=0;

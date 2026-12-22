@@ -49,8 +49,8 @@ constexpr uintptr_t text_value_vtable_rva = 0x06501A20;
 constexpr uintptr_t text_forms_vtable_rva = 0x06501A60;
 constexpr uint32_t weapon_item_kind = 0xE68A4A98;
 constexpr size_t item_entry_size = 0x68;
-// Placeholder items of the weapon kind that have no model, stats or wheel icon.
-constexpr std::array<uint32_t, 4> placeholder_weapon_types = {0xA13BCF8E, 0xE33BF980, 0x7F0243FE, 0x5595784F};
+// A placeholder item of the weapon kind with no name in any catalog.
+constexpr std::array<uint32_t, 1> placeholder_weapon_types = {0x5595784F};
 
 // The player's equipment (weapon component, ped component slot 0x4B; lookup 0x144F3A1D0): at
 // +0x1410, +0x78 entry pointers and +0x88 an 18-byte map slot -> entry index (0xFF empty); each
@@ -214,6 +214,7 @@ victory_game_result perform_give(uint32_t index, uint32_t rounds) {
     if (guarded_give_inventory_weapon(entity, weapon_catalog[index].type, rounds)) {
         return VICTORY_GAME_OK;
     }
+    if (!weapon_catalog[index].preset) return VICTORY_GAME_REFUSED;
     std::memset(&weapon_give, 0, sizeof(weapon_give));
     *reinterpret_cast<uintptr_t*>(weapon_give.entry) = image_base + loadout_item_entry_vtable_rva;
     *reinterpret_cast<uint32_t*>(weapon_give.entry + 0x1C) = weapon_catalog[index].preset;
@@ -377,7 +378,8 @@ bool build_catalog() {
     // Publish the metadata to the title thread. Display text needs the title's TLS.
     candidate_weapons=0;
     for (size_t i = 0; i < found_count; ++i) {
-        if (found[i].preset) weapon_catalog[candidate_weapons++]=found[i];
+        // Ones without a preset are given by type only, so an unnamed one is not worth listing.
+        if (found[i].preset || weapon_names::find(found[i].type)) weapon_catalog[candidate_weapons++]=found[i];
     }
     if (!candidate_weapons) return false;
     std::sort(found_items.begin(),found_items.end());

@@ -2,9 +2,13 @@
 #include "../vice-reference/sdk/inc/natives.h"
 #include <algorithm>
 #include <atomic>
+#include <windows.h>
+#include <psapi.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <vector>
 std::atomic<bool> ready{true};
 uint64_t currentId, failures, badId;
 bool entityAvailable=true;
@@ -53,20 +57,52 @@ long mouseDX=0, mouseDY=0;
 float padSticks[4]{};
 bool padConnected=false;
 int wheelTurned=0;
+// Rapid fire: answers only while rapidTest is on, so the other checks keep theirs.
+bool rapidTest=false, shootingNow=false, seatedNow=false, aimingNow=false, driveByNow=false;
+int bullets=0;
+uint8_t padTriggers=0;
+uint32_t controlPressed=0, weaponInHand=0x11111111u;
+Vector3 bulletFrom{};
+uint8_t padTriggersRaw(){return padTriggers;}
+uint64_t loadingScreen=0, fadedOut=0;
 int rawWheelTake(){const int t=wheelTurned;wheelTurned=0;return t;}
 bool rawMouseTake(long& dx,long& dy){dx=mouseDX;dy=mouseDY;mouseDX=mouseDY=0;return dx||dy;}
 bool padSticksRaw(float sticks[4]){std::memcpy(sticks,padSticks,sizeof(padSticks));return padConnected;}
 void larpMouseSettings(float& sensitivity,bool& invertY){sensitivity=1.f;invertY=false;}
 int groundState=-1; // -1: the default answer, 0: no ground yet, 1: ground at groundZ
 float groundZ=0.f;
+// The newer features' small world: only while newTest is on. Every call is noted; people and cars live in `things`.
+struct Thing { Vector3 at{}; bool car=false, dead=false, gone=false, gravity=true, safe=false, hidden=false; Vector3 speed{}; int launched=0; uint64_t population=0; Entity driver{}; };
+bool newTest=false;
+std::map<uint64_t,Thing> things;
+std::map<uint64_t,uint64_t> answers;        // what a call returns, when it matters
+std::map<uint64_t,std::vector<uint64_t>> lastArgs;
+std::map<uint64_t,int> calls;
+bool overWater=false, playerInAir=false; float waterLevel=0.f, heightNow=0.f;
+Vector3 strikeEnd{}; bool strikeHit=true;
+struct NearList { uint64_t head[2]{}; uint64_t count=0; uint64_t other[2]{}; Entity items[16]{}; } nearPeds, nearCars;
+static_assert(offsetof(NearList,items)==0x28);
+template<class T> uint64_t bits(T v){uint64_t out=0;std::memcpy(&out,&v,sizeof(v));return out;}
+bool newNative(uint64_t* cells);
 VH_API void nativeInit(uint64_t id){currentId=id;n=0;}
 VH_API void nativePush64(uint64_t v){args[n++]=v;}
 VH_API BOOL nativeExists(uint64_t id){return id!=badId;}
 VH_API void logLine(const char*) {}
+VH_API BOOL spawnPed(uint64_t, Vector3 at, float, Ped* out);
 VH_API uint64_t* nativeCall(){
     static uint64_t cells[16]{};
     cells[0]=entityAvailable?1:0;cells[1]=0;
     if(currentId==badId)++failures;
+    if(newTest && newNative(cells)) return cells;
+    if(rapidTest) switch(currentId){
+    case 0x32F80E5ECB9E97D7ull: cells[0]=shootingNow; return cells;
+    case 0xE2DA35F466854298ull: cells[0]=seatedNow; return cells;
+    case 0xB41E31626C906982ull: cells[0]=aimingNow; return cells;
+    case 0xE4070D404D3F7933ull: cells[0]=driveByNow; return cells;
+    case 0x6A8DA5B50C5DE432ull: cells[0]=controlPressed && uint32_t(args[1])==controlPressed; return cells;
+    case 0x465FE2ABC5781BB4ull: *reinterpret_cast<uint32_t*>(args[2])=weaponInHand; cells[0]=1; return cells;
+    case 0x389F90D37989AB34ull: ++bullets; std::memcpy(&bulletFrom,args,sizeof(bulletFrom)); return cells;
+    }
     switch(currentId){
     case 0xA99134918CCB7BFDull: {
         ++fogReveals;
@@ -165,7 +201,9 @@ VH_API uint64_t* nativeCall(){
         if(groundState>=0) cells[0]=uint64_t(groundState);
         if(groundState==1) std::memcpy(reinterpret_cast<void*>(args[n-2]),&groundZ,sizeof(groundZ));
         break;
-    case 0x6F9A64F38E2B40A7ull: case 0xAD6886E212DF34E0ull: cells[0]=0; break; // no loading screen or switch
+    case 0x6F9A64F38E2B40A7ull: cells[0]=loadingScreen; break;
+    case 0x20D007B80AB8D37Full: cells[0]=fadedOut; break;
+    case 0xAD6886E212DF34E0ull: cells[0]=0; break; // no character switch
     case 0xF9F5FD94F97BC258ull: case 0x53E25C7ADC65CCAEull:
         if(currentId==0x53E25C7ADC65CCAEull)++placeMoves;
         if(!ignoreWrites)std::memcpy(xyz,args+2,sizeof(xyz));break;
@@ -180,7 +218,66 @@ VH_API uint64_t* nativeCall(){
     }
     return cells;
 }
+// Stands in for the game: true when the call is answered here.
+bool newNative(uint64_t* cells){
+    ++calls[currentId];
+    lastArgs[currentId].assign(args,args+n);
+    const auto thing=[&]()->Thing*{const auto at=things.find(args[0]);return at==things.end()?nullptr:&at->second;};
+    cells[0]=cells[1]=0;
+    if(const auto a=answers.find(currentId);a!=answers.end()){cells[0]=a->second;return true;}
+    Thing* t=thing();
+    switch(currentId){
+    case 0xD1F0E9882BD42914ull: cells[0]=t && !t->gone; return true; // DOES_ENTITY_EXIST
+    case 0xD225B15A307E896Eull: cells[0]=t && !t->car; return true; // IS_ENTITY_A_PED
+    case 0xA03313B33C26950Bull: cells[0]=t && t->car; return true;
+    case 0x18AFB44582A4E077ull: cells[0]=t && t->dead; return true;
+    case 0x492847A4521D779Dull: cells[0]=t?t->population:0; return true;
+    case 0x6C660BB25792A0F9ull: if(t)std::memcpy(cells,&t->at,sizeof(t->at)); return true;
+    case 0x91692E90E3664484ull: if(t){std::memcpy(&t->speed,args+2,sizeof(t->speed));++t->launched;} return true;
+    case 0x95BE623A0D24F67Eull: if(t)std::memcpy(cells,&t->speed,sizeof(t->speed)); return true;
+    case 0x5EF7C058F31248D7ull: if(t)t->gravity=args[2]!=0; return true;
+    case 0x3BD903475A3C78C9ull: if(t)t->safe=args[2]!=0; return true;
+    case 0x37B27ED0E86B4B03ull: if(t)t->hidden=args[2]==0; return true;
+    case 0x805BFB3500369134ull: cells[0]=t && !t->hidden; return true;
+    case 0x42E65B68B32C7387ull: things[reinterpret_cast<Entity*>(args[0])->a].gone=true; return true; // DELETE_ENTITY
+    case 0x8173B594DC070A03ull: case 0x05DEF27D30079634ull: {
+        NearList& list=currentId==0x8173B594DC070A03ull?nearPeds:nearCars;
+        list.count=0;
+        for(const auto& [id,other]:things)
+            if(id!=args[0] && !other.gone && other.car==(&list==&nearCars) && list.count<16) list.items[list.count++]={id,0};
+        *reinterpret_cast<uint64_t*>(args[2])=reinterpret_cast<uint64_t>(&list);
+        return true;
+    }
+    case 0x8F49AC9944BF22DDull: if(t && int(args[2])==-1){cells[0]=t->driver.a;cells[1]=t->driver.b;} return true;
+    case 0xE5D157829F6B52FEull: for(const auto& [id,c]:things)if(c.car && !c.gone && c.driver.a==args[0])cells[0]=id; return true;
+    case 0xE2DA35F466854298ull: for(const auto& [id,c]:things)if(c.car && !c.gone && c.driver.a==args[0])cells[0]=1; return true;
+    case 0xB68DFF497791C813ull: cells[0]=playerInAir; return true;
+    case 0x5F709C16F2C4A451ull: cells[0]=bits(heightNow); return true;
+    case 0xA44F6468DBED263Full: {const Vector3 v{0,1,0};std::memcpy(cells,&v,sizeof(v));return true;} // facing north
+    case 0x566D8862467FF9E2ull: case 0xA7E3A4AAB81B1688ull: cells[0]=1; return true; // human, limp
+    case 0x5D9D3FC0230C96F5ull: if(overWater)*reinterpret_cast<float*>(args[2])=waterLevel; cells[0]=overWater; return true;
+    case 0x465FE2ABC5781BB4ull: *reinterpret_cast<uint32_t*>(args[2])=0xA2719263u; cells[0]=1; return true;
+    case 0x60ED09180606D50Bull: if(t)t->speed.y=[]{float s;std::memcpy(&s,args+2,4);return s;}(); return true;
+    case 0xC22B06F181160A27ull: cells[0]=9; return true;
+    case 0xAEF704E212175383ull:
+        *reinterpret_cast<BOOL*>(args[1])=strikeHit; std::memcpy(reinterpret_cast<void*>(args[2]),&strikeEnd,sizeof(strikeEnd));
+        cells[0]=2; return true;
+    case 0xF6740262543ACD06ull: cells[0]=stars; return true;
+    case 0x6D738559B1B46693ull: stars=0; return true;
+    case 0x88C97E5E37D82C5Full: stars=args[2]; return true;
+    case 0x01F6A4A5A6E8B0E5ull: weather=args[0]; return true;
+    case 0x09D5557CAEFDE2C9ull: cells[0]=weather; return true;
+    case 0xA7D6A859FDAD2D4Aull: {const Vector3 r{camPitch,0.f,camYaw,0.f};std::memcpy(cells,&r,sizeof(r));return true;}
+    }
+    return true; // everything else reads 0
+}
+VH_API BOOL spawnPed(uint64_t, Vector3 at, float, Ped* out){
+    const uint64_t id=500+things.size();
+    things[id]={at}; *out={id,0};
+    return TRUE;
+}
 namespace vehicle_access {
+uintptr_t resolve_checked(Entity) { return 0; } // no memory behind the test's entities
 constexpr int unavailable=-6, no_tracker=-10, fixed_tracker=-11;
 struct LockState { uint32_t doors=2, engine=0x2000; };
 Entity unlockWrite{};
@@ -235,7 +332,8 @@ int main(){
         int total=(std::max)(features[id].count,1);
         for(int opt=0;opt<total;++opt){
             if (id==SelectVehicleTarget || id==Nearest || id==Relationship || id==CriminalRecord ||
-                id==Freecam || id==FreecamPause || id==FreecamTeleport || id==RevealMap || id==DiscoverPlaces) continue;
+                id==Freecam || id==FreecamPause || id==FreecamTeleport || id==RevealMap || id==DiscoverPlaces ||
+                id>=PoliceIgnore) continue; // the newer ones have their own checks at the end
             entityAvailable=id!=Launch;
             check(extraControl(0,id,opt)==1,id,opt);
             check(extraControl(0,id,opt)==0,id,opt);
@@ -258,7 +356,7 @@ int main(){
     badId=0;
     check(extension::apply(Scatter,0,player)>0,Scatter,0);
     ignoreWrites=true;
-    for (auto id:{Step,Stars,Weather}){
+    for (auto id:{Step,Stars}){
         check(extraControl(0,id,id==Step?0:1)==1,id,1);
         extension::tick(player);
         check(extraControl(2,0,0)==0,id,1);
@@ -586,5 +684,228 @@ int main(){
     std::memcpy(&held,xyz,sizeof(held));
     check(placeTeleportResult()==2 && frozenNow==0 && held.x==-50.f && held.y==60.f,DiscoverPlaces,11);
     groundState=-1;
+
+    // Rapid fire: one bullet a tick while the fire button is held, on foot and in a vehicle, mouse or pad.
+    for(int id=0;id<Count;++id) extension::activeOptions[id]=0;
+    extension::activeOptions[RapidFire]=1;
+    rapidTest=true;
+    int step=0;
+    const auto fired=[&](int ticks){
+        const int before=bullets;
+        for(int i=0;i<ticks;++i){testMillis+=60;extension::tick(player);}
+        return bullets-before;
+    };
+    const auto rest=[&]{ // everything let go, and the last shot long past
+        heldKey=0;padTriggers=0;controlPressed=0;shootingNow=aimingNow=driveByNow=seatedNow=false;
+        testMillis+=5000;extension::tick(player);
+    };
+    const auto expect=[&](int got,int want){++step;check(got==want,RapidFire,step*100+got);};
+    rest();
+    heldKey=VK_LBUTTON;                  expect(fired(3),0);  // 1: held, but no gun fired and not aiming
+    aimingNow=true;                      expect(fired(3),3);  // 2: mouse, aiming
+    rest(); padTriggers=2;               expect(fired(3),0);  // 3: pad trigger alone
+    aimingNow=true;                      expect(fired(3),3);  // 4: pad, aiming
+    rest(); padTriggers=1;aimingNow=true;expect(fired(3),0);  // 5: the left trigger is not fire
+    rest(); controlPressed=0x07CE1E61u;aimingNow=true; expect(fired(3),3); // 6: a pad only the game sees
+    rest(); padTriggers=2;shootingNow=true;fired(1);shootingNow=false;
+                                         expect(fired(20),20); // 7: one semi-automatic shot, then held
+    padTriggers=0;                       expect(fired(3),0);  // 8: let go
+    padTriggers=2;                       expect(fired(20)>7,0); // 9: a new press needs a new shot
+    rest(); weaponInHand=0xA2719263u;padTriggers=2;aimingNow=true; expect(fired(3),0); // 10: unarmed
+    weaponInHand=0x11111111u;
+    const Entity seat=driver;
+    driver=player;
+    rest(); seatedNow=true;padTriggers=2;driveByNow=true; expect(fired(3),0); // 11: driving, only the accelerator
+    controlPressed=0x07CE1E61u;          expect(fired(3),0);  // 12: the on-foot control is the accelerator too
+    controlPressed=0x27AD4433u;          expect(fired(3),0);  // 13: the passenger's control does not count
+    controlPressed=0xF4330038u;          expect(fired(3),3);  // 14: the vehicle's fire control
+    rest(); seatedNow=true;heldKey=VK_LBUTTON; expect(fired(3),0); // 15: mouse held, no gun out
+    driveByNow=true;                     expect(fired(3),3);  // 16: mouse, shooting from the car
+    rest(); seatedNow=true;shootingNow=true; expect(fired(3),3); // 17: an unknown button, but shots keep coming
+    shootingNow=false;testMillis+=200;   expect(fired(3),0);  // 18: and stop
+    driver={9,0};
+    rest(); seatedNow=true;driveByNow=true;controlPressed=0x27AD4433u; expect(fired(3),3); // 19: as a passenger
+    driver=seat;
+    rest(); aimingNow=true;heldKey=VK_LBUTTON;fired(1);
+    const float onFoot=std::fabs(bulletFrom.y);
+    rest(); seatedNow=driveByNow=true;heldKey=VK_LBUTTON;fired(1);
+    expect(std::fabs(bulletFrom.y)>onFoot+1.5f,1);             // 20: it starts clear of the car
+    rest(); extension::activeOptions[RapidFire]=0;aimingNow=true;heldKey=VK_LBUTTON; expect(fired(3),0); // 21
+    rest(); rapidTest=false;
+
+    // In the world: only after three seconds of play, and not while loading, faded or paused.
+    const auto world=[]{return extraControl(in_world,0,0);};
+    loadingScreen=1; fired(100);         expect(world(),0);   // 22
+    loadingScreen=0; fired(20);          expect(world(),0);   // 23: just loaded
+    fired(40);                           expect(world(),1);   // 24
+    fadedOut=1; fired(1);                expect(world(),0);   // 25
+    fadedOut=0; fired(60);               expect(world(),1);   // 26
+    testMillis+=1500;                    expect(world(),0);   // 27: no ticks, as on the title screen
+    fired(60);                           expect(world(),1);   // 28
+    timerStopped=true; fired(30);        expect(world(),0);   // 29: the pause menu
+    timerStopped=false; fired(60);       expect(world(),1);   // 30
+    player={}; fired(1);                 expect(world(),0);   // 31: no character
+
+    // The newer features.
+    player={1,0};
+    // On from the start: older called cars are cleaned up and the vehicle preview shows.
+    check(extraControl(1,CleanSpawned,0)==0 && extraControl(1,VehiclePreview,0)==0,CleanSpawned,0); // cleared for rapid fire above
+    for(int id=0;id<Count;++id) extension::activeOptions[id]=0;
+    extension::activeOptions[NoRagdoll]=0;
+    while(extraControl(tagged_results,0,0)!=0){}
+    newTest=true;
+    things.clear(); things[1]={};
+    answers[0xDA47D31E9BE29968ull]=0;
+    camPitch=camYaw=0.f;
+    const auto pass=[&](int ticks,int ms=60){for(int i=0;i<ticks;++i){testMillis+=ms;extension::tick(player);}};
+    const auto ask=[&](Id id,int option,int ticks=1){
+        while(extraControl(2,0,0)!=0){}
+        check(extraControl(0,id,option)==1,id,option);
+        pass(ticks);
+        return extraControl(2,0,0);
+    };
+    const auto last=[&](uint64_t native,size_t arg){const auto& a=lastArgs[native];return a.size()>arg?a[arg]:~0ull;};
+    const auto number=[](uint64_t v){float x;std::memcpy(&x,&v,4);return x;};
+    const auto toggled=[&](Id id,int option){check(ask(id,option,2)==id+1 && extraControl(1,id,0)==option,id,option);};
+
+    // Police ignore: on for the player, off again in both forms.
+    toggled(PoliceIgnore,1); check(last(0x3CDC5451252F7504ull,1)==1,PoliceIgnore,10);
+    toggled(PoliceIgnore,0); check(last(0x3CDC5451252F7504ull,1)==0,PoliceIgnore,11);
+    // Clearing the stars holds the cap at zero, then gives the old cap back.
+    stars=3; answers[0x1D4867B52FB3052Eull]=5;
+    check(ask(ClearWanted,0)==0 && last(0x11DC91E6D75B42D3ull,0)==0 && stars==0,ClearWanted,0);
+    pass(20); check(last(0x11DC91E6D75B42D3ull,0)==5,ClearWanted,1);
+    check(extraControl(0,ClearHeat,0)==1,ClearHeat,0); pass(1);
+    check(extraControl(2,0,0)==duplicate_request,ClearHeat,1);
+    int cleared=0;
+    for(int i=0;i<3000 && !cleared;++i){Sleep(i>40?10:0);pass(1);cleared=extraControl(2,0,0);}
+    check(cleared==ClearWanted+1,ClearWanted,cleared);
+    // A player who never wanted stars keeps the cap of zero.
+    answers[0x1D4867B52FB3052Eull]=0;
+    check(ask(ClearWanted,0,25)==0 && last(0x11DC91E6D75B42D3ull,0)==0,ClearWanted,3);
+    for(int i=0;i<3000 && extraControl(2,0,0)==0;++i){Sleep(5);pass(1);}
+    // Six stars need the game's cap raised; five put it back.
+    check(ask(Stars,6,2)==Stars+1 && last(0x11DC91E6D75B42D3ull,0)==6 && stars==6,Stars,6);
+    check(ask(Stars,5,2)==Stars+1 && last(0x11DC91E6D75B42D3ull,0)==5 && stars==5,Stars,5);
+    stars=0;
+    // Invisible: hidden, and shown again on another character and when switched off.
+    toggled(Invisible,1); check(things[1].hidden,Invisible,10);
+    things[2]={}; player={2,0}; pass(10); check(!things[1].hidden && things[2].hidden,Invisible,11);
+    toggled(Invisible,0); check(!things[2].hidden,Invisible,12);
+    things.erase(2); player={1,0}; pass(1); while(extraControl(2,0,0)!=0){}
+    toggled(Breath,1); check(number(last(0xD7261ADD945BD73Aull,2))==100000.f,Breath,10);
+    toggled(Breath,0); check(number(last(0xD7261ADD945BD73Aull,2))==15.f,Breath,11);
+
+    // Super powers: the punch throws the person in front, not the one behind nor the other lead.
+    things[10]={{0,1.5f,0}}; things[11]={{0,-1.5f,0}}; things[12]={{.5f,1.5f,0}};
+    answers[0xDA47D31E9BE29968ull]=12;
+    toggled(SuperPowers,1);
+    heldKey=VK_LBUTTON; pass(8); heldKey=0; pass(2);
+    check(things[10].launched==3 && things[10].speed.y>20.f,SuperPowers,10);
+    check(!things[11].launched && !things[12].launched,SuperPowers,11);
+    // A fall from high up ends in a shockwave around the player and never hurts.
+    things[10].launched=0; things[1].at.z=30.f; playerInAir=true; heightNow=30.f; things[1].speed={0,0,-20.f};
+    pass(3); check(things[1].safe,SuperPowers,12);
+    things[1].at.z=0.f; playerInAir=false; heightNow=1.f; things[1].speed={};
+    pass(6); check(things[10].launched==3 && things[11].launched==3 && things[11].speed.y<0 && !things[12].launched,SuperPowers,13);
+    pass(40); check(!things[1].safe,SuperPowers,14);
+    toggled(SuperPowers,0);
+    things.erase(10); things.erase(11); things.erase(12); answers[0xDA47D31E9BE29968ull]=0;
+
+    // Hero flight: gravity off and up, along the camera, and down again with gravity back.
+    playerInAir=true; heightNow=20.f; things[1].at.z=20.f;
+    toggled(HeroFlight,1); check(!things[1].gravity && things[1].speed.z>5.f,HeroFlight,10);
+    heldKey='W'; pass(40); heldKey=0; check(things[1].speed.y>15.f,HeroFlight,11);
+    toggled(HeroFlight,0); check(things[1].gravity,HeroFlight,12);
+    pass(200); check(!things[1].safe,HeroFlight,13);
+    // Walking on water: held at the surface, let go on land and when off.
+    playerInAir=false; heightNow=0.f; overWater=true; waterLevel=10.f; things[1].at={0,0,11.f}; things[1].speed={};
+    toggled(WaterWalk,1); check(!things[1].gravity,WaterWalk,10);
+    heldKey='W'; pass(2); heldKey=0; check(things[1].speed.y>3.f && std::fabs(things[1].speed.z)<1.f,WaterWalk,11);
+    overWater=false; pass(1); check(things[1].gravity,WaterWalk,12);
+    overWater=true; pass(1); check(!things[1].gravity,WaterWalk,13);
+    toggled(WaterWalk,0); check(things[1].gravity,WaterWalk,14);
+    overWater=false; things[1].at={};
+
+    // Airstrike: not on top of you, not into the sky, and 21 explosions on the spot.
+    constexpr uint64_t explosion=0x6256DACF8290A709ull;
+    strikeEnd={0,5.f,0}; check(ask(Airstrike,0,3)==strike_too_close,Airstrike,0);
+    strikeHit=false; check(ask(Airstrike,0,3)==no_strike_target,Airstrike,1);
+    strikeHit=true; strikeEnd={0,60.f,0}; calls[explosion]=0;
+    check(ask(Airstrike,0,40)==Airstrike+1 && calls[explosion]==21,Airstrike,calls[explosion]);
+
+    // The vehicle you drive: armour and tuning follow you and leave the car as it was.
+    check(ask(Cruise,1)==-2,Cruise,0);
+    things[20]={}; things[20].car=true; things[20].driver=player; things[20].at={0,1,0};
+    things[21]=things[20]; things[21].driver={}; things[21].at={3,0,0};
+    toggled(VehicleArmour,1); check(things[20].safe && !things[21].safe,VehicleArmour,10);
+    toggled(EnginePower,2); check(number(last(0xAD41E5E73182066Bull,2))==1.f,EnginePower,2);
+    toggled(TopSpeed,3); check(number(last(0x8B353295CA526C73ull,2))==100.f,TopSpeed,3);
+    things[20].driver={}; things[21].driver=player; pass(1);
+    check(!things[20].safe && things[21].safe,VehicleArmour,11);
+    toggled(VehicleArmour,0); check(!things[21].safe,VehicleArmour,12);
+    toggled(EnginePower,0); check(number(last(0xAD41E5E73182066Bull,2))==0.f,EnginePower,0);
+    toggled(TopSpeed,0); check(number(last(0x8B353295CA526C73ull,2))==0.f,TopSpeed,0);
+    check(ask(Cruise,1)==drive_first,Cruise,1);
+    things[21].speed={0,20.f,0}; answers[0xD69AB11FF2A2EE6Aull]=1;
+    toggled(Cruise,1); things[21].speed.y=18.f; pass(1); check(things[21].speed.y==20.f,Cruise,2);
+    float dash[8]{};
+    answers[0x5ACC207E04945AEFull]=bits(20.f); vehicleTelemetry(dash,8); pass(40);
+    check(vehicleTelemetry(dash,8)==1 && std::fabs(dash[0]-20.f)<.5f && dash[6]==20.f && dash[3]>30.f,Cruise,3);
+    check(vehicleTelemetry(dash,7)==0,Cruise,4);
+    heldKey='S'; pass(1); heldKey=0; check(extraControl(1,Cruise,0)==0,Cruise,5);
+    answers.erase(0x5ACC207E04945AEFull);
+
+    // Weather: held against the game's own change, and given back.
+    weather=777;
+    toggled(Weather,5); const uint64_t sunny=weather; check(sunny!=777,Weather,5);
+    weather=555; pass(12); check(weather==sunny,Weather,10);
+    toggled(Weather,0); check(weather==777,Weather,0);
+    toggled(Wind,5); check(number(last(0x23FB56602FF3D27Dull,0))==12.f,Wind,5);
+    toggled(Wind,0); check(number(last(0x23FB56602FF3D27Dull,0))==-1.f,Wind,0);
+    toggled(Rain,3); check(calls[0x0B7E27F3006D85F6ull]>0,Rain,3); toggled(Rain,0);
+    toggled(Lightning,0); check(calls[0xAEF05F7FC9624A4Dull]==1,Lightning,0);
+
+    // Clearing the area: people and cars go; you, your car, its passengers and mission characters stay.
+    things[30]={{5,0,0}}; things[31]={{6,0,0}}; things[31].population=7; things[32]={{200,0,0}};
+    things[33]={{8,0,0}}; things[33].car=true; things[33].driver={34,0}; things[34]={{8,0,0}};
+    check(ask(ClearArea,0)==ClearArea+1,ClearArea,0);
+    check(things[30].gone && things[33].gone && things[34].gone && things[20].gone,ClearArea,1);
+    check(!things[1].gone && !things[21].gone && !things[31].gone && !things[32].gone,ClearArea,2);
+    check(ask(ClearArea,0)==already_done,ClearArea,3);
+
+    // Bodyguards: four at most, no sweep takes them, and all of them go when dismissed.
+    answers[0x622A2E49ED7C4747ull]=1;
+    const auto guard=[&](int option){
+        while(extraControl(2,0,0)!=0){}
+        check(extraControl(0,Bodyguard,option)==1,Bodyguard,option);
+        pass(1); extension::guards::create(player); // the last step of the engine's frame
+        return extraControl(2,0,0);
+    };
+    check(guard(1)==already_done,Bodyguard,10);
+    for(int i=0;i<4;++i) check(guard(0)==Bodyguard+1 && extension::guards::team.size()==size_t(i+1),Bodyguard,11);
+    check(guard(0)==already_done,Bodyguard,12);
+    check(ask(ClearArea,0)==already_done,Bodyguard,13);
+    std::vector<uint64_t> team; for(const auto& m:extension::guards::team) team.push_back(m.ped.a);
+    things[team[0]].dead=true; pass(1); check(extension::guards::team.size()==3,Bodyguard,14);
+    check(guard(1)==Bodyguard+1 && extension::guards::team.empty(),Bodyguard,15);
+    for(size_t i=1;i<team.size();++i) check(things[team[i]].gone,Bodyguard,16);
+
+    // What needs the game's own code says so instead of touching memory.
+    check(ask(IndoorRun,1)==not_supported,IndoorRun,1);
+    for(int i=1;i<features[BodyShape].count;++i) check(ask(BodyShape,i)<0,BodyShape,i);
+    for(int i=0;i<features[Training].count;++i) check(ask(Training,i)<0,Training,i);
+    check(bankDeposit(0)==0 && bankDeposit(2000000001LL)==0 && bankDeposit(500)==1 && bankDeposit(500)==0,ClearArea,20);
+    pass(1); int64_t was=1,is=1;
+    check(bankDepositResult(&was,&is)==-6 && bankDepositResult(&was,&is)==0 && bankDeposit(500)==1,ClearArea,21);
+    pass(1); bankDepositResult(&was,&is);
+
+    // Unloading puts everything back.
+    for(const Id id:{Invisible,Breath,VehicleArmour,EnginePower,TopSpeed,PoliceIgnore}) toggled(id,1);
+    toggled(Weather,4);
+    extension::releaseRun=true; pass(1);
+    check(!things[1].hidden && !things[21].safe && weather==777,Count,1);
+    check(last(0x3CDC5451252F7504ull,1)==0 && number(last(0xD7261ADD945BD73Aull,2))==15.f,Count,2);
+    for(const Id id:{Invisible,Breath,VehicleArmour,EnginePower,TopSpeed,PoliceIgnore,Weather}) check(extraControl(1,id,0)==0,id,99);
     std::printf("%d action and state checks passed\n",checks);
 }

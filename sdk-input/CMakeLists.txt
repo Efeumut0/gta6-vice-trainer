@@ -23,6 +23,7 @@ FetchContent_MakeAvailable(minhook imgui)
 
 set(host_support_sources
     src/menu.cpp
+    src/crash_report.cpp
     src/discord_presence.cpp
     src/pad_input.cpp
     src/key_hook.cpp

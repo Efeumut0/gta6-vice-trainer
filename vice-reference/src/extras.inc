@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 #include "vehicle_target.inc"
 
 namespace extension {
@@ -47,7 +48,7 @@ int nextResult(bool tagged) {
         value=completedActions.front();
         completedActions.pop_front();
     } else if (!commandQueue.empty() && GetTickCount64()-commandQueue.front().queuedAt>=maxQueueAgeMs) {
-        value=(commandQueue.front().encoded/16+1)*256+128-9;
+        value=(commandQueue.front().encoded/option_slots+1)*256+128-9;
         commandQueue.pop_front();
     }
     return !tagged && value ? value%256-128 : value;
@@ -70,6 +71,7 @@ struct ShotProbe { int handle = 0; uint32_t frames = 0; Ped ped{}; } shotProbe{}
 ULONGLONG lastShotProbeAt = 0;
 // Rapid fire: when the game last fired one of the player's shots, and when we last added one.
 ULONGLONG rapidLastGameShot = 0, rapidLastShot = 0;
+Hash rapidBurst = 0; // the weapon the game fired since the fire button went down, 0 once it is up
 std::atomic<uint32_t> rapidShots{0};
 std::atomic<bool> releaseRun{false};
 
@@ -254,13 +256,24 @@ void repair(::Vehicle v) {
     VEHICLE::SET_VEHICLE_BODY_HEALTH(v,1000.f);
     VEHICLE::SET_VEHICLE_PETROL_TANK_HEALTH(v,1000.f);
 }
-constexpr const char* weatherTypes[] = {"","sunny","am_clear","highpressure","am_mixed","fog","am_fog","am_heavyrain","am_thunder_storm","am_thunder_lightning_au","am_tropical_storm","hurricane"};
+constexpr const char* weatherTypes[] = {
+    "", "am_highpressure", "am_highpressure_cool", "am_clear", "am_clear_cool", "am_sunny",
+    "am_scattered_clouds", "am_clouds", "am_mixed", "am_mixed_heavy", "am_overcast_light",
+    "am_overcast_bright", "am_overcast", "am_haze", "am_haze_cool", "am_veryhaze", "am_misty",
+    "am_patchymist", "am_fog", "am_veryfoggy", "am_seafog", "am_drizzle", "am_shower", "am_heavyshowera",
+    "am_heavyshowerb", "am_rain", "am_heavyrain", "am_convection", "am_thunder", "am_thunder_lightning",
+    "am_thunder_storm", "am_tropical_storm", "am_hurricane", "sandstorm"};
+static_assert(std::size(weatherTypes)==size_t(features[Weather].count));
 bool finitePosition(Vector3 v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 constexpr int deferred = -8;
 int startRevealMap();
 int startDiscoverPlaces(Ped p);
+int applyNew(Id id, int opt, Ped p); // features.inc
+void tickNew(Ped p);
+void releaseNew(Ped p);
+void setStarCap(bool six);
 constexpr float carJumpImpulse = 14.f, carJumpMaxSpeed = 48.f;
 struct PendingCheck {
     Id id=Count;
@@ -308,10 +321,7 @@ int checkEffect(Ped p) {
         !vehicle_target::within_reach({c.player,c.target,c.vehicle_handle},p)) return vehicle_target::stale;
     bool matched=false;
     if(c.id==Stars) matched=PLAYER::GET_PLAYER_WANTED_LEVEL(p)==c.option;
-    else if(c.id==Weather) {
-        const Hash selected=gameHash(weatherTypes[c.option]);
-        matched=MISC::GET_NEXT_WEATHER_TYPE_HASH_NAME()==selected;
-    } else if (c.id==DisableAlarm) {
+    else if (c.id==DisableAlarm) {
         if (!c.camera_targeted && PED::GET_VEHICLE_PED_IS_USING(p,FALSE)!=c.target) return -7;
         matched=!VEHICLE::IS_VEHICLE_ALARM_ACTIVATED(c.target);
     } else if (features[c.id].page==extras::Vehicle) {
@@ -443,7 +453,7 @@ int apply(Id id,int opt,Ped p) {
         if (!candidate.valid()) return -5;
         v=candidate;
     }
-    if (features[id].page==extras::Vehicle && id!=Nearest && id!=AutoRepair && !v.valid()) return -2;
+    if (features[id].page==extras::Vehicle && id!=Nearest && id!=AutoRepair && id<PoliceIgnore && !v.valid()) return -2;
     if (vehicle_access_enabled && (id==Nearest || nearby_unlock)) {
         uint32_t handle=0;
         if (!vehicle_access::identity(v,handle)) return -6;
@@ -546,7 +556,7 @@ int apply(Id id,int opt,Ped p) {
     case RemoveTracker: return -6;
     case Kit: {constexpr const char* kits[]={"LOADOUT_CHEAT_BASIC_WEAPONS","LOADOUT_CHEAT_GUNSLINGER_WEAPONS","LOADOUT_CHEAT_HEAVY_WEAPONS","LOADOUT_CHEAT_STEALTH_WEAPONS"};
         WEAPON::_GIVE_WEAPON_COLLECTION_TO_PED(p,gameHash(kits[opt]),gameHash("loadout"));break;}
-    case Stars: PLAYER::CLEAR_PLAYER_WANTED_LEVEL(p); if(opt) PLAYER::VI_RAISE_PLAYER_WANTED_LEVEL(p,opt);
+    case Stars: setStarCap(opt>5); PLAYER::CLEAR_PLAYER_WANTED_LEVEL(p); if(opt) PLAYER::VI_RAISE_PLAYER_WANTED_LEVEL(p,opt);
         return observeLater(id,opt,p);
     case AllVitals: {
         if (!nativeExists(0x9B2B5774602469A3ull) || !nativeExists(0xC3357AF4A6E5DEC9ull) ||
@@ -577,12 +587,9 @@ int apply(Id id,int opt,Ped p) {
         freecam.pauseSample = 0;
         MISC::SET_TIME_SCALE(opt ? 0.f : speeds[activeOptions[Slow].load()]);
         break;
-    case Weather: {
-        if(!opt){MISC::CLEAR_WEATHER_TYPE_PERSIST();break;}
-        Hash selected=gameHash(weatherTypes[opt]);
-        MISC::SET_WEATHER_TYPE(selected,TRUE,FALSE,TRUE,0.f,FALSE,FALSE);
-        return observeLater(id,opt,p);
-    }
+    case Weather: // held by the tick, together with rain, snow and wind
+        if (opt && (!nativeExists(0x01F6A4A5A6E8B0E5ull) || !nativeExists(0x09D5557CAEFDE2C9ull))) return -6;
+        break;
     case Gravity: MISC::SET_GRAVITY_LEVEL(opt);break;
     case Traffic: case Peds: case Scatter: break;
     case Radio: AUDIO::SKIP_RADIO_FORWARD();break;
@@ -669,7 +676,10 @@ int apply(Id id,int opt,Ped p) {
     }
     case RevealMap: return startRevealMap();
     case DiscoverPlaces: return startDiscoverPlaces(p);
-    default: return -6;
+    default:
+        if (id<PoliceIgnore) return -6;
+        if (const int result=applyNew(id,opt,p); result!=int(id)+1) return result;
+        break;
     }
     if(nativeFailureCount()!=failuresBefore)return -6;
     activeOptions[id]=opt;
@@ -1113,22 +1123,53 @@ void tickPlaceMove(Ped p) {
 // player's current weapon each tick, from just in front of the player along the camera's aim, with
 // SHOOT_SINGLE_BULLET_BETWEEN_COORDS (12 cells: two vectors, damage, a flag, the weapon, the owner,
 // a flag, speed, a flag; the layout scripthook-vi's table and ours both give). The owner is the player,
-// so hits count as the player's. Held means: the left mouse button is down while the game is in front,
-// and the player is free aiming or the game fired one of the player's shots in the last 400 ms (so a
-// click on the trainer menu or a melee swing fires nothing).
+// so hits count as the player's. It fires while the fire button is held and the player is free aiming or
+// shooting from a vehicle, or the game fired one of the player's shots in the last 400 ms or since the
+// button went down (so a click on the trainer menu or a melee swing fires nothing).
 constexpr int rapidDamage = 60;
-constexpr ULONGLONG rapidHoldMs = 400, rapidIntervalMs = 45;
+constexpr ULONGLONG rapidHoldMs = 400, rapidIntervalMs = 45, rapidSeatedShotMs = 150;
+constexpr Hash weaponUnarmed = 0xA2719263u;
+// INPUT_ATTACK, INPUT_ATTACK2, INPUT_VEH_ATTACK, INPUT_VEH_PASSENGER_ATTACK
+constexpr Hash inputAttack = 0x07CE1E61u, inputAttack2 = 0x0283C582u;
+constexpr Hash inputVehicleAttack = 0xF4330038u, inputPassengerAttack = 0x27AD4433u;
+// The fire button on the mouse or any pad. The game's own controls also cover pads XInput does not list
+// (a DualSense the launcher reads itself) and remapped buttons. In a vehicle the right trigger is the
+// accelerator, so there it never counts by itself, and the passenger's control only counts for a passenger.
+bool fireHeld(bool seated, bool driving) {
+    if (!gameFocused()) return false;
+    if (keyHeld(VK_LBUTTON)) return true;
+    if (!seated && (padTriggersRaw() & 2)) return true;
+    if (!nativeExists(0x6A8DA5B50C5DE432ull)) return false;
+    if (!seated) return PAD::IS_CONTROL_PRESSED(0, inputAttack) || PAD::IS_CONTROL_PRESSED(0, inputAttack2);
+    return PAD::IS_CONTROL_PRESSED(0, inputVehicleAttack) ||
+        (!driving && PAD::IS_CONTROL_PRESSED(0, inputPassengerAttack));
+}
 void tickRapidFire(Ped p) {
-    if (!activeOptions[RapidFire] || !p.valid()) return;
+    if (!activeOptions[RapidFire] || !p.valid()) { rapidBurst = 0; return; }
     const ULONGLONG now = GetTickCount64();
     const auto before = nativeFailureCount();
-    if (PED::IS_PED_SHOOTING(p)) rapidLastGameShot = now;
-    if (!keyHeld(VK_LBUTTON) || now - rapidLastShot < rapidIntervalMs) return;
-    if (PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE)) return;
-    const bool aiming = PLAYER::IS_PLAYER_FREE_AIMING(PLAYER::GET_PLAYER_INDEX());
-    if (!aiming && now - rapidLastGameShot > rapidHoldMs) return;
+    const bool shooting = PED::IS_PED_SHOOTING(p);
+    if (shooting) rapidLastGameShot = now;
+    const bool seated = PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE);
+    bool driving = false;
+    if (seated) {
+        const auto vehicle = PED::GET_VEHICLE_PED_IS_USING(p, FALSE);
+        driving = !vehicle.valid() || VEHICLE::GET_PED_IN_VEHICLE_SEAT(vehicle, -1) == p;
+    }
+    // Shots still coming from a vehicle mean the button is held, whichever one the pad uses for it.
+    const bool held = fireHeld(seated, driving) ||
+        (seated && rapidLastGameShot && gameFocused() && now - rapidLastGameShot <= rapidSeatedShotMs);
+    if (!held) { rapidBurst = 0; return; }
     Hash weapon = 0;
-    if (!WEAPON::GET_CURRENT_PED_WEAPON(p, reinterpret_cast<Any>(&weapon), 0, FALSE) || !weapon) return;
+    if (!WEAPON::GET_CURRENT_PED_WEAPON(p, reinterpret_cast<Any>(&weapon), 0, FALSE) || !weapon ||
+        weapon == weaponUnarmed) { rapidBurst = 0; return; }
+    if (shooting) rapidBurst = weapon;
+    else if (rapidBurst != weapon) rapidBurst = 0;
+    if (now - rapidLastShot < rapidIntervalMs) return;
+    const bool aiming = seated
+        ? nativeExists(0xE4070D404D3F7933ull) && PED::IS_PED_DOING_DRIVEBY(p)
+        : PLAYER::IS_PLAYER_FREE_AIMING(PLAYER::GET_PLAYER_INDEX());
+    if (!aiming && !rapidBurst && (!rapidLastGameShot || now - rapidLastGameShot > rapidHoldMs)) return;
     const Vector3 cam = CAM::GET_GAMEPLAY_CAM_COORD();
     const Vector3 pedPos = ENTITY::GET_ENTITY_COORDS(p, TRUE);
     float pitch = 0.f, yaw = 0.f;
@@ -1138,7 +1179,8 @@ void tickRapidFire(Ped p) {
     const Vector3 dir{-std::sin(yaw) * cx, std::cos(yaw) * cx, std::sin(pitch), 0.f};
     // Start a little past the player's point on the aim line, so the bullet clears the player's body.
     const float pedProj = (pedPos.x - cam.x) * dir.x + (pedPos.y - cam.y) * dir.y + (pedPos.z - cam.z) * dir.z;
-    const float startDist = std::clamp(pedProj + 0.8f, 1.0f, 14.0f);
+    // From a vehicle it also has to clear the bodywork; the game's own bullets cover those first metres.
+    const float startDist = seated ? std::clamp(pedProj + 3.0f, 3.0f, 25.0f) : std::clamp(pedProj + 0.8f, 1.0f, 14.0f);
     const Vector3 from{cam.x + dir.x * startDist, cam.y + dir.y * startDist, cam.z + dir.z * startDist, 0.f};
     const Vector3 to{cam.x + dir.x * 300.f, cam.y + dir.y * 300.f, cam.z + dir.z * 300.f, 0.f};
     MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(from, to, rapidDamage, TRUE, weapon, p, FALSE, -1.0f, FALSE);
@@ -1146,24 +1188,50 @@ void tickRapidFire(Ped p) {
     rapidLastShot = now;
     rapidShots.fetch_add(1, std::memory_order_relaxed);
 }
+// In the world: a character, no loading screen, black screen or character switch for three seconds, with the
+// game's clock running. The trainer switches the last session's cheats back on only then.
+std::atomic<ULONGLONG> worldSince{0}, worldSeen{0};
+int worldTimer = 0;
+void tickInWorld(Ped p) {
+    const bool playing = p.valid() &&
+        !(nativeExists(0x6F9A64F38E2B40A7ull) && DLC::GET_IS_LOADING_SCREEN_ACTIVE()) &&
+        !(nativeExists(0xAD6886E212DF34E0ull) && STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS()) &&
+        !(nativeExists(0x20D007B80AB8D37Full) && CAM::IS_SCREEN_FADED_OUT());
+    if (!playing) { worldSince = 0; return; }
+    const ULONGLONG now = GetTickCount64();
+    const int timer = MISC::GET_GAME_TIMER();
+    if (timer != worldTimer) {
+        if (!worldSince || now - worldSeen > 1000) worldSince = now;
+        worldSeen = now;
+    }
+    worldTimer = timer;
+}
+bool inWorld() {
+    const ULONGLONG now = GetTickCount64(), since = worldSince, seen = worldSeen;
+    return since && now - since >= 3000 && now - seen <= 1000;
+}
+#include "features.inc"
 void tick(Ped p) {
+    tickInWorld(p);
     vehicle_target::drain(GetTickCount64());
     tickRapidFire(p);
     tickVehicleMove(p);
     tickRevealMap();
     tickDiscoverPlaces(p);
     tickPlaceMove(p);
+    tickNew(p);
     if(releaseRun.exchange(false)){
         {
             std::lock_guard<std::mutex> lock(commandMutex);
             commandQueue.erase(std::remove_if(commandQueue.begin(), commandQueue.end(),
-                [](const QueuedAction& q) { return q.encoded / 16 == Run; }), commandQueue.end());
+                [](const QueuedAction& q) { return q.encoded / option_slots == Run; }), commandQueue.end());
         }
         activeOptions[Run]=0;
         releaseRunOverride();
         // The trainer is unloading: never leave the view on a script camera.
         activeOptions[Freecam]=0;
         releaseFreecam();
+        releaseNew(p);
     }
     if(runOwner.valid() && runOwner!=p)releaseRunOverride();
     if(pending.id!=Count){
@@ -1178,17 +1246,17 @@ void tick(Ped p) {
         }
     }
     if (const auto queued=pending.id==Count ? takeAction() : QueuedAction{}; queued.encoded!=idle) {
-        const auto id=Id(queued.encoded/16);
-        const int option=queued.encoded%16;
+        const auto id=Id(queued.encoded/option_slots);
+        const int option=queued.encoded%option_slots;
         auto before=nativeFailureCount();
         int result;
         if(GetTickCount64()-queued.queuedAt>=maxQueueAgeMs) result=-9;
-        else if(lastPed.valid() && p!=lastPed && queued.encoded!=Nitro*16 && id!=Freecam && id!=FreecamPause) result=-1;
+        else if(lastPed.valid() && p!=lastPed && queued.encoded!=Nitro*option_slots && id!=Freecam && id!=FreecamPause) result=-1;
         else result=apply(id,option==toggle_at_execution ? !activeOptions[id].load() : option,p);
-        if(nativeFailureCount()!=before && queued.encoded/16!=AllVitals){pending={};result=-6;}
+        if(nativeFailureCount()!=before && queued.encoded/option_slots!=AllVitals){pending={};result=-6;}
         if(result!=deferred){
             if (vehicle_target::explicit_selection && p.valid() &&
-                features[queued.encoded/16].page==extras::Vehicle)
+                features[queued.encoded/option_slots].page==extras::Vehicle)
                 vehicle_target::publish(p);
             completeAction(id,result);
         }
@@ -1386,6 +1454,34 @@ void tick(Ped p) {
     }
 }
 }
+// Pays `amount` dollars into the bank account; 1 when queued. bankDepositResult reports it once (bank::Outcome), then 0.
+extern "C" __declspec(dllexport) int bankDeposit(int64_t amount) {
+    using namespace extension;
+    if (!ready.load() || amount <= 0 || amount > bank::most) return 0;
+    std::lock_guard<std::mutex> lock(bank::mutex);
+    if (bank::asked) return 0;
+    bank::asked = amount;
+    bank::outcome = 0;
+    return 1;
+}
+extern "C" __declspec(dllexport) int bankDepositResult(int64_t* before,int64_t* after) {
+    using namespace extension;
+    std::lock_guard<std::mutex> lock(bank::mutex);
+    const int result = bank::outcome;
+    if (result && before && after) { *before = bank::before; *after = bank::after; }
+    bank::outcome = 0;
+    return result;
+}
+// The speedometer's numbers (extension::Telemetry, 8 floats) while you are in a vehicle; reading them keeps them coming.
+extern "C" __declspec(dllexport) int vehicleTelemetry(float* out,int count) {
+    using namespace extension;
+    telemetryWanted = out != nullptr;
+    const ULONGLONG at = telemetryAt;
+    if (!out || count != sizeof(Telemetry) / sizeof(float) || !at || GetTickCount64() - at > 1000) return 0;
+    std::lock_guard<std::mutex> lock(telemetryMutex);
+    std::memcpy(out, &telemetry, sizeof(telemetry));
+    return 1;
+}
 // Queues a vehicle teleport; 1 when queued. vehicleTeleportResult reports it once, then reads 0.
 extern "C" __declspec(dllexport) int vehicleTeleport(float x,float y,float z) {
     using namespace extension;
@@ -1423,6 +1519,7 @@ extern "C" __declspec(dllexport) int extraControl(int operation,int id,int optio
     if(operation==tagged_results)return option==1 ? 1 : nextResult(true);
     if(operation==3)return vehicle_target::view(id);
     if(operation==4){ spamProtection.store(id!=0,std::memory_order_relaxed); return 1; }
+    if(operation==in_world)return inWorld();
     if(operation==take_wheel){
         // Whole notches only; a smooth wheel's part of a notch waits for the rest. Turned while another
         // window is in front, it does not count.
@@ -1446,6 +1543,6 @@ extern "C" __declspec(dllexport) int extraControl(int operation,int id,int optio
     const bool cameraControl = activeOptions[Freecam] && (id==FreecamPause || (id==Freecam && (!option || toggle)));
     if ((!ready.load() && !cameraControl && !(id==Nitro && (!option || (toggle && activeOptions[id].load())))) ||
         (!toggle && (option<0 || option>=(std::max)(1,features[id].count))))return 0;
-    const int result=enqueueAction(id*16+option);
+    const int result=enqueueAction(id*option_slots+option);
     return operation==0 ? result==1 : result;
 }

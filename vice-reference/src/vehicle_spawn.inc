@@ -174,6 +174,7 @@ struct WorkState {
 std::mutex g_mutex;
 QueuedRequest g_queued{};
 WorkState g_work{};
+Entity g_arrived{}; // a finished spawn, for the script loop to pick up
 std::atomic<int> g_terminal_status{0};
 std::atomic<bool> g_busy{false};
 std::atomic<bool> g_live_valid{false};
@@ -502,6 +503,7 @@ void finish_work(int status) {
     if (g_work.model && nativeExists(kSetModelAsNoLongerNeeded)) {
         vh::invoke<void>(kSetModelAsNoLongerNeeded, g_work.model);
     }
+    if (status == StatusSpawned || status == StatusSpawnedAndSeated || status == StatusPartial) g_arrived = g_work.result_vehicle;
     g_work = {};
     g_busy.store(false, std::memory_order_release);
     g_terminal_status.store(status, std::memory_order_release);

@@ -1,6 +1,9 @@
 #include <algorithm>
 #include <windows.h>
 #include "../sdk-input/src/game/teleport_write.h"
+#include "../cheat-source/src/last_cheats.h"
+#include <filesystem>
+#include <fstream>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -72,8 +75,66 @@ static void check_teleport_writes() {
     require(teleport::write_teleport_positions(steps,read,write)==VICTORY_GAME_OK &&
         positions==std::array{40,40,40});
 }
+struct FakeGame final : last_cheats::Port {
+    last_cheats::State on{}, file{};
+    bool world=false, car=false, police=false, broken=false;
+    int applied=0, saves=0, reported=-1;
+    last_cheats::State current() override { return on; }
+    bool in_world() override { return world; }
+    bool seated() override { return car; }
+    bool blocked(int slot) override { return police && slot==last_cheats::Wanted; }
+    void apply(int slot,int value) override { ++applied; if(!(broken && slot==last_cheats::Jam)) on[slot]=value; }
+    bool save(const last_cheats::State& state) override { ++saves; file=state; return true; }
+    void finished(int count,int) override { reported=count; }
+};
+static void check_last_cheats() {
+    using namespace last_cheats;
+    State last{};
+    last[God]=1; last[Run]=2; last[Weather]=11;
+    require(read(write(last))==last && active(last)==3);
+    require(read("version=1\r\ngod=1\r\nrun=9\nnoclip=1\nweather=x\nammo=-1\nwanted=2")==[]{State s{};s[God]=1;s[Wanted]=2;return s;}());
+    require(active(read(""))==0);
+    const auto run=[](Session& s,FakeGame& g,float seconds){for(float t=0;t<seconds;t+=.1f)s.tick(.1f,g);};
+    { // Yes on the title screen: nothing until the player is in the world, then everything, once.
+        Session s; FakeGame g; s.start(last,g.on);
+        require(s.phase()==Session::Ask);
+        run(s,g,5); require(!g.applied && !g.saves);
+        s.answer(true,g.on);
+        run(s,g,60); require(!g.applied && !g.saves);
+        g.world=true; run(s,g,3);
+        require(g.on==last && g.applied==3 && g.reported==3 && s.phase()==Session::Track && !g.saves);
+        g.on[God]=0; run(s,g,.5f); require(!g.saves);
+        run(s,g,2); require(g.saves==1 && g.file==g.on);
+        g.world=false; g.on={}; run(s,g,5); require(g.saves==1); // a loading screen is not the player's choice
+    }
+    { // No: nothing comes on, and the list stays until something changes.
+        Session s; FakeGame g; g.world=true; s.start(last,g.on);
+        s.answer(false,g.on); run(s,g,5);
+        require(!g.applied && !g.saves);
+        g.on[Ammo]=1; run(s,g,2); require(g.saves==1 && g.file==g.on);
+    }
+    { // Nitro waits for a car, one that never works is given up, the wanted mode waits for the police.
+        Session s; FakeGame g; g.world=g.police=g.broken=true;
+        State all{}; all[Nitro]=1; all[Jam]=1; all[Wanted]=1; all[God]=1;
+        s.start(all,g.on); s.answer(true,g.on);
+        run(s,g,12); require(g.reported==-1 && g.on[God] && !g.on[Wanted] && !g.on[Jam]);
+        g.police=false; run(s,g,4);
+        require(g.on[Wanted]==1 && g.reported==3 && !g.on[Nitro]);
+        g.on[Ammo]=1; run(s,g,2); require(g.saves==1 && g.file[Nitro]==1); // still owed
+        g.car=true; run(s,g,1); require(g.on[Nitro]==1);
+    }
+    { // Nothing to offer: no file, or all of it already on.
+        Session s; FakeGame g; s.start({},g.on); require(s.phase()==Session::Track);
+        s.start(last,last); require(s.phase()==Session::Track);
+    }
+}
 int wmain(int argc,wchar_t** argv){
     check_teleport_writes();
+    check_last_cheats();
+    // The trainer's files go to a folder of this test's own, never the user's.
+    const auto folder=std::filesystem::temp_directory_path()/(L"vice-menu-test-"+std::to_wstring(GetCurrentProcessId()));
+    std::filesystem::create_directories(folder/L"GTA6ViceTrainer");
+    SetEnvironmentVariableW(L"LOCALAPPDATA",folder.c_str());
     require(argc==2);
     auto dll=LoadLibraryW(argv[1]);require(dll!=nullptr);
     auto query=reinterpret_cast<victory_mod_query_fn>(GetProcAddress(dll,"victory_mod_query"));require(query!=nullptr);
@@ -146,8 +207,8 @@ int wmain(int argc,wchar_t** argv){
     catalogName="Shotgun";
     auto& cat=find("Kategori");
     // Movement, Vehicle, Player and World also list their home rows; Player adds the weapon class rows
-    // (the model rows need PlayerVitals, which this test has not loaded).
-    for(int count:{14,19,26,15}){
+    // (the model rows need PlayerVitals, which this test has not loaded). The category strip is one of them.
+    for(int count:{19,26,39,21}){
         cat.on_activate(cat.user);
         int shown=0;for(const auto& r:rows)if(r.visible && r.visible(r.user))++shown;
         require(shown==count);
@@ -215,29 +276,22 @@ int wmain(int argc,wchar_t** argv){
         *after=balances.bank+=amount;
         return VICTORY_GAME_OK;
     };
+    // The bank deposit goes through PlayerVitals, which is not loaded here: nothing may change without it.
     activate("Bankaya para ekle");
-    require(walletLine && balances.accounts==41669);
+    require(walletLine && balances.accounts==31669 && tone==VICTORY_MENU_BAD &&
+        message=="Bankaya para eklemek için PlayerVitals.dll dosyasını güncelle");
+    activate("Para ekle");
+    activate("Depoya para ekle");
+    require(balances.cash==20000 && balances.bank==20000 && balances.accounts==31669);
+    activate("Para ekle");
+    require(tone==VICTORY_MENU_INFO);
     walletLine(nullptr,value,sizeof(value));
-    require(std::string(value)=="Nakit $19,975     Banka $41,669     Depo $19,800");
-    activate("Para ekle");
-    activate("Depoya para ekle");
-    require(balances.cash==20000 && balances.bank==20000 && balances.accounts==41669);
-    activate("Para ekle");
-    require(tone==VICTORY_MENU_INFO);
+    require(std::string(value)=="Nakit $20,000     Banka $31,669     Depo $20,000");
     activate("Depoya para ekle");
     require(tone==VICTORY_MENU_INFO);
-    balances.accounts=1999999950;
-    activate("Bankaya para ekle");
-    require(balances.accounts==2000000000 && tone==VICTORY_MENU_GOOD);
-    activate("Bankaya para ekle");
-    require(tone==VICTORY_MENU_INFO);
-    balances.accounts=31669;
-    game.add_bank=[](int64_t,int64_t*,int64_t*){return VICTORY_GAME_PARTIAL;};
-    activate("Bankaya para ekle");
-    require(tone==VICTORY_MENU_BAD && message.find("doğrulanamadı")!=std::string::npos);
     const auto readBalances=game.wallet;
     game.wallet=[](victory_wallet*){return VICTORY_GAME_NOT_READY;};
-    activate("Bankaya para ekle");
+    activate("Para ekle");
     require(tone==VICTORY_MENU_BAD && message=="Bakiye okunamadı. Para eklenmedi.");
     game.wallet=readBalances;
     static std::vector<std::string> item_queries;
@@ -363,7 +417,7 @@ int wmain(int argc,wchar_t** argv){
     require(message=="Odak yenileme bu oturumda hazır değil");
     // Every row has a shortcut id except the category strip and the copies of home rows on their pages.
     const auto copies=std::count_if(rows.begin(),rows.end(),[](const victory_menu_item& r){return !r.binding_id;});
-    require(copies==1+23);
+    require(copies==1+3+27); // the strip, the question with its two answers, the copies
     const auto row_count=rows.size();
     const auto shortcut_count=binding_ids.size();
     require(shortcut_count==row_count-copies);
@@ -385,5 +439,29 @@ int wmain(int argc,wchar_t** argv){
     require(*settings_page==5);
     activate("Odağı yenile");
     require(message=="Focus restoration is unavailable in this session.");
+    // The last session's cheats: the menu shows only the question until it is answered.
+    std::ofstream(folder/L"GTA6ViceTrainer"/L"last_cheats.ini") << "version=1\ngod=1\nrun=2\n";
+    static int godCalls=0;
+    game.god_mode=[](){return 0;};
+    game.set_god_mode=[](int){++godCalls;return VICTORY_GAME_OK;};
+    const auto shown=[&]{int n=0;for(const auto& r:rows)n+=!r.visible || r.visible(r.user);return n;};
+    for (const char* answer : {"Hayır, hileler kapalı başla","Evet, son hilelerle devam et"}) {
+        rows.clear(); binding_ids.clear();
+        query()->on_load(&host);
+        const int all=shown();
+        query()->on_frame(&frame);
+        require(shown()==3);
+        auto& yes=find("Evet, son hilelerle devam et");
+        yes.value(yes.user,value,sizeof(value));
+        require(std::string(value)=="2 hile" && std::string(yes.describe(yes.user))=="Ölümsüzlük, Hızlı koşu 2x");
+        activate(answer);
+        require(shown()==all && *settings_page==0);
+        for(int i=0;i<20;++i) query()->on_frame(&frame);
+        require(godCalls==0); // not in the world: PlayerVitals is not loaded here
+    }
+    require(message=="Oyuna girince son hileler kendiliğinden açılacak");
+    query()->on_unload();
+    std::error_code cleanup;
+    std::filesystem::remove_all(folder,cleanup);
     std::printf("Menu tests passed (%zu action shortcut IDs and six categories)\n",binding_ids.size());
 }

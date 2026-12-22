@@ -8,6 +8,9 @@
 #include <cstdio>
 #include <mutex>
 #include <vector>
+#include <initializer_list>
+#include <string>
+#include <psapi.h>
 
 // Only the script fiber touches player state. The menu thread queues a single action.
 namespace {
@@ -19,6 +22,8 @@ std::atomic<bool> healthAvailable{false}, staminaAvailable{false};
 #include "vehicle_spawn.inc"
 #include "extras.inc"
 #include "player_model.inc"
+#include "lead_switch.inc"
+#include "vehicle_extras.inc"
 #include "restore_stamina.inc"
 
 namespace {
@@ -260,7 +265,16 @@ void runVitals() {
         extension::tick(ped);
         vehicle_spawn::tick(ped,
             vehicle_target::explicit_selection ? vehicle_target::selected.vehicle : Entity{});
+        if (vehicle_spawn::g_arrived.valid()) {
+            const Entity arrived = vehicle_spawn::g_arrived;
+            vehicle_spawn::g_arrived = {};
+            if (ped.valid() && extension::alive(arrived)) vehicle_extras::vehicleArrived(ped, arrived);
+        }
+        // These wait frames, so they come last and look the player up again.
         player_model::tick(PLAYER::PLAYER_PED_ID());
+        lead_switch::tick(PLAYER::PLAYER_PED_ID());
+        vehicle_extras::tick(PLAYER::PLAYER_PED_ID());
+        extension::guards::create(PLAYER::PLAYER_PED_ID());
         WAIT(0);
     }
 }

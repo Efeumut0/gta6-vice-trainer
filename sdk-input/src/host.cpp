@@ -10,6 +10,7 @@
 #include <victory_mod_sdk.h>
 
 #include "host.h"
+#include "crash_report.h"
 #include "discord_presence.h"
 #include "pad_input.h"
 #include "key_hook.h"
@@ -584,6 +585,11 @@ void run_frame(const victory_mod_frame& frame) {
         }
     }
     updater.tick();
+    static ULONGLONG crash_check = 0;
+    if (GetTickCount64() >= crash_check) {
+        crash_check = GetTickCount64() + 5000;
+        crash_report::keep_alive();
+    }
     menu::set_game_loaded(game::api()->weapon_count() > 0);
     menu::frame(&frame);
 }
@@ -747,7 +753,7 @@ public:
         if (GetWindowsDirectoryW(windows, MAX_PATH)) {
             const auto font = std::filesystem::path(windows) / L"Fonts" / L"segoeui.ttf";
             if (std::filesystem::exists(font)) {
-                static const ImWchar ranges[]={0x20,0x024F,0x2190,0x2193,0};
+                static const ImWchar ranges[]={0x20,0x024F,0x0400,0x04FF,0x2190,0x2193,0};
                 io.Fonts->AddFontFromFileTTF(font.string().c_str(),20.f,nullptr,ranges);
             }
         }
@@ -1786,6 +1792,7 @@ void monitor_render_window() {
 DWORD WINAPI start(LPVOID) {
     sdk_log(VICTORY_MOD_LOG_INFO, "Victory Mod SDK host starting");
     host::trace("event=session_start trainer_version=" TRAINER_VERSION);
+    crash_report::install(sdk_directory(), TRAINER_VERSION);
     const MH_STATUS initialized = MH_Initialize();
     if (initialized != MH_OK && initialized != MH_ERROR_ALREADY_INITIALIZED) {
         sdk_log(VICTORY_MOD_LOG_ERROR, "Could not initialize MinHook");
@@ -1798,6 +1805,11 @@ DWORD WINAPI start(LPVOID) {
     menu::configure_updates(TRAINER_VERSION,[]{updater.start(true);});
     key_hook::start();
     load_mods();
+    if (char name[64]; crash_report::take_last(name, sizeof(name))) {
+        const std::string text = std::string(menu::api()->translate("Geçen sefer oyun çöktü. Rapor")) + ": crashes\\" + name;
+        menu::notify(VICTORY_MENU_INFO, text.c_str());
+        sdk_log(VICTORY_MOD_LOG_WARNING, (std::string("The game crashed last time: crashes\\") + name).c_str());
+    }
     discord_presence::start();
     sdk_log(VICTORY_MOD_LOG_INFO, "Victory Mod SDK host ready");
     if (render_hooks_installed) monitor_render_window();
@@ -1818,6 +1830,7 @@ void log(victory_mod_log_level level, const char* message) {
 }
 
 void trace(std::string_view message) {
+    crash_report::remember(message);
     SYSTEMTIME time{};
     GetLocalTime(&time);
     char timestamp[60]{};
@@ -1889,6 +1902,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
         }
     } else if (reason == DLL_PROCESS_DETACH) {
         stopping = true;
+        crash_report::remove();
         discord_presence::stop();
         key_hook::stop();
     }

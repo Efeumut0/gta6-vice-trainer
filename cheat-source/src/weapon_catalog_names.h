@@ -121,6 +121,22 @@ inline constexpr Entry catalog[] = {
 inline const char* find(uint32_t type) {
     // Xbox 1.0.2.1 catalog type/preset pairs observed at runtime.
     switch (type) {
+    // Hidden ones, named as in Riptide (MIT, licenses/Riptide.txt).
+    case 0xA13BCF8Eu: return "Assault Rifle (Story Version)";
+    case 0x7F0243FEu: return "Pistol (Story Version)";
+    case 0xE33BF980u: return "Shotgun (Story Version)";
+    case 0x117C38E9u: return "Unarmed Variant 1";
+    case 0x36570765u: return "Unarmed Variant 2";
+    case 0x49D27B05u: return "Unarmed Variant 3";
+    case 0x51F46B13u: return "Unarmed Variant 4";
+    case 0x7CE5574Eu: return "Unarmed Variant 5";
+    case 0xAA9A07A0u: return "Unarmed Variant 6";
+    case 0xCA18897Au: return "Unarmed Variant 7";
+    case 0xD09C7B82u: return "Unarmed Variant 8";
+    case 0xE55C5763u: return "Unarmed Variant 9";
+    case 0xE7A06CE9u: return "Unarmed Variant 10";
+    case 0xED1CDFF9u: return "Unarmed Variant 11";
+    case 0xF0C8AEDAu: return "Unarmed Variant 12";
     case 0x2ADA4BA0u: return "Pipe Wrench (B)";
     case 0x3BB4EDF6u: return "Hammer (Hammer Lady)"; // WEAPONPRESET_MELEE_HAMMERLADY_01
     case 0x535741A4u: return "Wrench (B)";

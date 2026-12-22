@@ -255,7 +255,8 @@ typedef struct victory_menu_item {
     const int* active_tab;
     /* Stable shortcut id, copied when the row is added. Null keeps it unbindable. */
     const char* binding_id;
-    /* Optional: the page the row is on ("Oyuncu"), shown beside it in search results. */
+    /* Optional: the page the row is on ("Oyuncu"), shown beside it in search results. A row without a
+     * shortcut whose section names none of the tabs is only searchable while it is visible. */
     const char* section;
     /* Optional: a text box of the row's own, shown under it while the row is selected (a filter for a
      * long list). A click on the box, or Ctrl+F while the row is selected, types into it; Esc empties
@@ -264,6 +265,9 @@ typedef struct victory_menu_item {
     void(VICTORY_MOD_CALL* on_text)(void* user, const char* utf8_text);
     /* Grey text in the empty box; copied. */
     const char* text_hint;
+    /* 1 marks a new row that may not work yet: its own background and tag, and a red warning under the
+     * rows while it is selected. */
+    int experimental;
 } victory_menu_item;
 
 /* One answer of a search source. */

@@ -2,9 +2,13 @@
 
 An in-game trainer for GTA VI with Turkish and English menus, customizable keyboard shortcuts, and mouse controls.
 
+**Made for GTA VI version 1.0.2.1 (Xbox Series build). Other game versions are not supported.**
+
 ## Compatibility
 
-The trainer runs on Windows x64 with the Xbox Scarlett build 1.0.2.1 (6AF783D4) of the game. Releases are tested on VODKA. LARP is no longer tested. Darner and JustCity load the same mod files but are not tested either. Check the [release notes](https://github.com/Efeumut0/gta6-vice-trainer/releases/latest) for supported game builds.
+The trainer runs on Windows x64 and uses memory addresses specific to game version 1.0.2.1 (Xbox Series build, `6AF783D4`). To check your version, open `appxmanifest.xml` in the game folder and look for `Version="1.0.2.1"` on the `Identity` line.
+
+Releases are tested on VODKA. LARP is no longer tested. Darner and JustCity load the same mod files but are not tested either.
 
 ## Installation
 
