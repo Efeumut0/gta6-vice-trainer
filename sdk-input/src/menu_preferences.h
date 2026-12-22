@@ -32,11 +32,12 @@ inline constexpr Control controls[] = {
 };
 // Settings that are one of a few named values, kept by index.
 struct Choice { const char* id; const char* label; const char* description; const char* names[4]; int count; };
-enum ChoiceIndex { Speedometer, SpeedometerPlace, TripComputer, ChoiceCount };
+enum ChoiceIndex { Speedometer, SpeedometerPlace, TripComputer, Theme, ChoiceCount };
 inline constexpr Choice choices[] = {
     {"speedometer","Hız göstergesi","Araç sürerken ekranda hız göstergesi çizer.",{"Kapalı","km/sa","mph"},3},
     {"speedometer_place","Hız göstergesinin yeri","Hız göstergesinin ekrandaki köşesini seçer.",{"Sağ alt","Alt orta","Sol alt","Sağ üst"},4},
     {"trip_computer","Yol bilgisayarı","Hız göstergesinin altına yol, süre, ortalama ve en yüksek hız, yakıt ve motor durumu ekler.",{"Kapalı","Açık"},2},
+    {"menu_theme","Menü teması","Menünün renklerini seçer. Kış temasında üst barda yanıp sönen lambalar ve hafif kar olur.",{"Klasik","Kış"},2},
 };
 static_assert(std::size(choices)==ChoiceCount);
 inline int choice_index(std::string_view id) {
@@ -78,7 +79,7 @@ struct Preferences {
     // On unless turned off; "Download update" checks on request either way.
     bool auto_update=true;
     VersionDisplay version_display=VersionDisplay::StartupOnly;
-    std::array<int,ChoiceCount> choice{0,0,1};
+    std::array<int,ChoiceCount> choice{0,0,1,0};
     std::map<std::string,unsigned,std::less<>> keys;
 
     Preferences() { for (auto control : controls) keys.emplace(control.id,control.key); }

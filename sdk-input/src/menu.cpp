@@ -639,6 +639,101 @@ struct Row {
     char value[256]{};
 };
 
+// ---- the winter theme: its colours, and a header with a string of lights and light snow ----
+bool winter_theme() { return preferences.choice[menu_preferences::Theme]==1; }
+// The classic colour's place in the winter theme; the alpha stays.
+uint32_t winter_color(uint32_t classic) {
+    constexpr uint32_t pairs[][2]={
+        {0x101E2A,0x0F1830},{0x183746,0x1B2A4E},{0xFFF1DA,0xF4F9FF},{0x78D5CC,0x9FD4FF},{0xFFAB88,0xFF6468},
+        {0x0E2029,0x0B1226},{0x112630,0x111B38},{0x28535E,0x2E4A80},{0x1F4450,0x273F6E},{0x172E39,0x15213F},
+        {0x366270,0x3F5F9A},{0x234953,0x28437A},{0x2B5560,0x3A5C94},{0x0D1B24,0x0B1328},{0x2E6470,0x39599A},
+        {0x1C3A46,0x1E3158},{0x16303B,0x182849},{0x8FC9C4,0xA9C6E8},{0xF5D7A8,0xFFD9A0}};
+    for(const auto& [from,to] : pairs) if((classic>>8)==from) return (to<<8)|(classic&0xFF);
+    return classic;
+}
+double winter_clock=0.0;
+// Behind the header's text; no flake crosses `quiet` (the row counter), where it would read as a mark. It moves in whole pixels, 20 times a second, so the external window has
+// little to draw again.
+void draw_winter_header(const victory_mod_frame* frame,float left,float top,float width,float height,bool spacious,
+    const Hit& quiet) {
+    winter_clock+=frame->delta_seconds;
+    const double now=std::floor(winter_clock*20.0)/20.0;
+    const auto chance=[](uint32_t seed) { // 0..1, the same every frame
+        seed=(seed^(seed>>15))*0x2C1B3C6Du; seed=(seed^(seed>>12))*0x297A2D39u;
+        return static_cast<float>((seed^(seed>>15))&0xFFFF)/65535.f;
+    };
+    const int flakes=static_cast<int>(width/(spacious ? 15.f : 22.f));
+    for(int i=0;i<flakes;++i) {
+        const uint32_t seed=0x9E3779B9u*static_cast<uint32_t>(i+1);
+        const float size=spacious ? 1.f+std::floor(chance(seed+1)*2.99f) : 1.f+std::floor(chance(seed+1)*1.99f);
+        const double speed=6.0+4.0*size+chance(seed+2)*4.0;
+        const float fall=static_cast<float>(std::fmod(now*speed+chance(seed+3)*height*7.0,height));
+        const float sway=static_cast<float>(std::sin(now*(.5+chance(seed+4)*.6)+chance(seed+5)*6.28))*5.f;
+        const float x=std::clamp(std::floor(left+(i+chance(seed+6))*width/flakes+sway),left,left+width-size);
+        const float y=(std::min)(std::floor(top+fall),top+height-size);
+        const float fade=std::clamp((std::min)(fall/8.f,(height-fall)/8.f),0.f,1.f);
+        const auto alpha=static_cast<uint32_t>(fade*(size>2.f ? 215.f : 175.f));
+        if(alpha && !quiet.contains(x,y)) frame->draw_rect(x,y,size,size,0xF4F9FF00u|alpha);
+    }
+    // Snow lying along the bottom edge.
+    const float column=3.f;
+    for(float at=0;at<width;at+=column) {
+        const float lying=1.f+std::round((spacious ? 2.f : .9f)*(1.f+std::sin(at*.11f)*.55f+std::sin(at*.043f+2.f)*.45f));
+        frame->draw_rect(left+at,top+height-lying,(std::min)(column,width-at),lying,0xE3EEFBFF);
+    }
+    // The lights hang from a wire along the top edge, in slow waves of brightness.
+    constexpr uint32_t colors[]={0xFF4D4D00,0xFFC94D00,0x4DDB7A00,0x4DA6FF00,0xE07BFF00};
+    const float unit=spacious ? 1.f : .6f, spacing=spacious ? 30.f : 26.f;
+    const int bulbs=(std::max)(2,static_cast<int>(width/spacing));
+    const float gap=width/bulbs;
+    constexpr int per_swag=4; // lights between two of the wire's nails
+    const auto wire=[&](float at) { // at: in lights from the left
+        const float part=std::fmod(at,static_cast<float>(per_swag))/per_swag;
+        return top+2.f+4.f*unit*4.f*part*(1.f-part);
+    };
+    if(can_draw_lines(frame)) {
+        std::vector<float> line;
+        for(int i=0;i<=bulbs*3;++i) {
+            line.push_back(std::clamp(left+i*gap/3.f,left+2.f,left+width-3.f)); // its round ends stay in the panel
+            line.push_back(wire(i/3.f));
+        }
+        frame->draw_polyline(line.data(),static_cast<uint32_t>(line.size()/2),0x2F6B4FFF,1.f,0);
+    }
+    for(int i=0;i<bulbs;++i) {
+        const float x=std::floor(left+(i+.5f)*gap), y=std::floor(wire(i+.5f));
+        const float wave=.5f+.5f*static_cast<float>(std::sin(now*2.2-i*1.9));
+        const float light=.25f+.75f*wave*wave;
+        const uint32_t color=colors[i%std::size(colors)];
+        const auto tone=[&](float alpha) { return color|static_cast<uint32_t>(std::lround(alpha*light*255.f)); };
+        const float w=spacious ? 5.f : 3.f, h=spacious ? 7.f : 4.f, half=std::floor(w/2.f), cap=spacious ? 2.f : 1.f;
+        // Glow, cap, the unlit glass, then its light.
+        for(int ring=spacious ? 4 : 2;ring>0;--ring) {
+            const float r=ring*1.5f;
+            frame->draw_rect(x-half-std::floor(r),y+cap+1.f-std::floor(r*.6f),w+2.f*std::floor(r),h-1.f+std::floor(r*1.6f),tone(.10f));
+        }
+        frame->draw_rect(x-1.f,y,3.f,cap,0x2F6B4FFF);
+        const uint32_t glass=((color>>1)&0x7F7F7F00u)|0xFF;
+        frame->draw_rect(x-half,y+cap,w,h-1.f,glass);
+        frame->draw_rect(x-half+1.f,y+cap+h-1.f,w-2.f,1.f,glass);
+        frame->draw_rect(x-half,y+cap,w,h-1.f,tone(1.f));
+        frame->draw_rect(x-half+1.f,y+cap+h-1.f,w-2.f,1.f,tone(1.f));
+        if(spacious) frame->draw_rect(x-1.f,y+cap+1.f,1.f,3.f,0xFFFFFF00u|static_cast<uint32_t>(light*190.f));
+    }
+}
+void draw_snowflake(const victory_mod_frame* frame,float cx,float cy,float radius,uint32_t color) {
+    for(int arm=0;arm<6;++arm) {
+        const float a=arm*1.0471976f+.5235988f;
+        const auto point=[&](float r,float turn) { return std::pair{cx+std::cos(a+turn)*r,cy+std::sin(a+turn)*r}; };
+        const auto [ex,ey]=point(radius,0.f);
+        const auto [mx,my]=point(radius*.52f,0.f);
+        const auto [lx,ly]=point(radius*.86f,.36f);
+        const auto [rx,ry]=point(radius*.86f,-.36f);
+        const float stem[]={cx,cy,ex,ey}, fork[]={lx,ly,mx,my,rx,ry};
+        frame->draw_polyline(stem,2,color,radius>12.f ? 2.f : 1.f,0);
+        frame->draw_polyline(fork,3,color,1.f,0);
+    }
+}
+
 void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, const std::vector<std::string>& info_lines,
     const char* description) {
     targets.clear();
@@ -739,8 +834,10 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
         }
         return std::string{};
     };
-    constexpr uint32_t surface=0x101E2AFF, headerInk=0x183746FF;
-    constexpr uint32_t shell=0xFFF1DAFF, lagoon=0x78D5CCFF, coral=0xFFAB88FF;
+    const bool winter=winter_theme();
+    const auto tint=[winter](uint32_t classic) { return winter ? winter_color(classic) : classic; };
+    const uint32_t surface=tint(0x101E2AFF), headerInk=tint(0x183746FF);
+    const uint32_t shell=tint(0xFFF1DAFF), lagoon=tint(0x78D5CCFF), coral=tint(0xFFAB88FF);
     const auto with_opacity=[](uint32_t color,int opacity) {
         const uint32_t alpha=static_cast<uint32_t>(std::lround((color&0xFF)*std::clamp(opacity,0,100)/100.0f));
         return (color&0xFFFFFF00u)|std::clamp(alpha,0u,255u);
@@ -750,19 +847,21 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     const uint32_t headerBg=with_opacity(headerInk,opacity);
     frame->draw_rect(left,top,width,panel_h,surfaceBg);
     frame->draw_rect(left,top,width,header-4,headerBg);
+    char index[40];
+    std::snprintf(index,sizeof(index),"%zu / %zu",selected+1,rows.size());
+    const float iw=text_width(frame,15,index);
     const float unit=spacious ? 3.f : 2.f;
     const float center=x+6*unit, horizon=top+(header-4)/2.f;
+    if(winter) draw_winter_header(frame,left,top,width,header-4,spacious,{right-iw-38,horizon-12,iw+44,24,0,Hit::Drag,0});
     constexpr int slices[]={5,9,11,12,11};
-    for(int i=0;i<5;++i) {
+    if(winter && can_draw_lines(frame)) draw_snowflake(frame,center,horizon+(spacious ? 3.f : 1.f),spacious ? 15.f : 10.f,shell);
+    else for(int i=0;i<5;++i) {
         float length=slices[i]*unit;
         frame->draw_rect(center-length/2,horizon+(i-2)*unit*1.5f,length,unit,i<3?coral:lagoon);
     }
-    char index[40];
-    std::snprintf(index,sizeof(index),"%zu / %zu",selected+1,rows.size());
     targets.push_back({left,top,width,header-4,0,Hit::Drag,0});
     targets.push_back({right-22,top,32,header,0,Hit::Close,0});
     draw_text(frame,right-15,horizon-10,18,shell,"×");
-    const float iw=text_width(frame,15,index);
     const float titleX=center+8*unit, titleSize=spacious ? 32.f : 21.f;
     // Search box from right after the title to the counter, in the header's own colors.
     const float boxRight=right-iw-44, boxH=spacious ? 30.f : 22.f, searchSize=spacious ? 15.f : 13.f;
@@ -770,12 +869,12 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     const float boxW=boxRight-boxX, boxY=std::floor(horizon-boxH/2);
     targets.push_back({boxX,boxY,boxW,boxH,0,Hit::Search,0});
     const bool boxHot=search_focused || Hit{boxX,boxY,boxW,boxH,0,Hit::Search,0}.contains(pointer_x,pointer_y);
-    frame->draw_rect(boxX,boxY,boxW,boxH,with_opacity(boxHot ? 0x0E2029FF : 0x112630FF,opacity));
+    frame->draw_rect(boxX,boxY,boxW,boxH,with_opacity(boxHot ? tint(0x0E2029FF) : tint(0x112630FF),opacity));
     frame->draw_rect(boxX,boxY+boxH-(search_focused ? 2.f : 1.f),boxW,search_focused ? 2.f : 1.f,
-        search_focused ? lagoon : with_opacity(0x78D5CC66,100));
+        search_focused ? lagoon : with_opacity(tint(0x78D5CC66),100));
     // A small lens and handle drawn from rectangles.
     const float lens=spacious ? 9.f : 7.f, lx=boxX+9, ly=std::floor(boxY+(boxH-lens)/2-1);
-    const uint32_t iconInk=search_focused || !search_query.empty() ? lagoon : 0x78D5CC99;
+    const uint32_t iconInk=search_focused || !search_query.empty() ? lagoon : tint(0x78D5CC99);
     frame->draw_rect(lx+1,ly,lens-2,1.5f,iconInk);
     frame->draw_rect(lx+1,ly+lens-1.5f,lens-2,1.5f,iconInk);
     frame->draw_rect(lx,ly+1,1.5f,lens-2,iconInk);
@@ -784,7 +883,7 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     frame->draw_rect(lx+lens+0.5f,ly+lens+0.5f,2,2,iconInk);
     const float textX=lx+lens+9, textRoom=boxX+boxW-8-textX;
     if(search_query.empty() && !search_focused) {
-        draw_text(frame,textX,boxY+(boxH-searchSize)/2-1,searchSize,0x78D5CC99,
+        draw_text(frame,textX,boxY+(boxH-searchSize)/2-1,searchSize,tint(0x78D5CC99),
             fit(std::string(translate("Özellik veya yer ara"))+"  Ctrl+F",searchSize,textRoom).c_str());
     } else {
         std::string shown=search_query;
@@ -812,7 +911,7 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
             Hit hit{tx,y,cell,stripHeight,rows[s].item,Hit::Tab,static_cast<int>(t)};
             targets.push_back(hit);
             const bool active=*strip.active_tab==static_cast<int>(t);
-            frame->draw_rect(tx,y,cell-2,stripHeight-4,active ? with_opacity(s ? 0x1F4450FF : 0x28535EFF,opacity) : (hit.contains(pointer_x,pointer_y) ? headerBg : with_opacity(0x172E39FF,opacity)));
+            frame->draw_rect(tx,y,cell-2,stripHeight-4,active ? with_opacity(s ? tint(0x1F4450FF) : tint(0x28535EFF),opacity) : (hit.contains(pointer_x,pointer_y) ? headerBg : with_opacity(tint(0x172E39FF),opacity)));
             if(active)frame->draw_rect(tx,y+stripHeight-6,cell-2,2,selected==s ? coral : lagoon);
             float size=spacious ? (s ? 15.f : 16.f) : 13.f;
             const char* name=translate(strip.tab_names[t]);
@@ -831,7 +930,7 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
             frame->draw_rect(rowHit.x,rowHit.y,rowHit.w,rowHit.h-1,!experimental ? headerBg :
                 with_opacity(rowHit.contains(pointer_x,pointer_y) ? 0x5C3A63FF : 0x43294EFF,opacity));
         if(mark) {
-            frame->draw_rect(left+5,y-2,width-10,rowPitch+extra-1,with_opacity(experimental ? 0x74457CFF : 0x234953FF,opacity));
+            frame->draw_rect(left+5,y-2,width-10,rowPitch+extra-1,with_opacity(experimental ? 0x74457CFF : tint(0x234953FF),opacity));
             frame->draw_rect(left+5,y-2,3,rowPitch+extra-1,coral);
         }
         const auto label=translate(items[rows[i].item].label.c_str());
@@ -844,7 +943,7 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
                 const float bx=right-(dir<0 ? 48.f : 23.f);
                 Hit button{bx,y-2,23,rowPitch,rows[i].item,Hit::Adjust,dir};
                 targets.push_back(button);
-                frame->draw_rect(bx,y,23,rowPitch-5,button.contains(pointer_x,pointer_y) ? with_opacity(0x366270FF,opacity) : headerBg);
+                frame->draw_rect(bx,y,23,rowPitch-5,button.contains(pointer_x,pointer_y) ? with_opacity(tint(0x366270FF),opacity) : headerBg);
                 draw_text(frame,bx+6,y+(rowPitch-19)/2,15,lagoon,dir<0 ? "−" : "+");
             }
         }
@@ -877,8 +976,8 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
             const Hit box{bx,by,bw,bh,rows[i].item,Hit::RowText,0};
             targets.push_back(box);
             const bool hot=focused || box.contains(pointer_x,pointer_y);
-            frame->draw_rect(bx,by,bw,bh,with_opacity(hot ? 0x0E2029FF : 0x112630FF,(std::max)(opacity,60)));
-            frame->draw_rect(bx,by+bh-(focused ? 2.f : 1.f),bw,focused ? 2.f : 1.f,focused ? lagoon : 0x78D5CC66);
+            frame->draw_rect(bx,by,bw,bh,with_opacity(hot ? tint(0x0E2029FF) : tint(0x112630FF),(std::max)(opacity,60)));
+            frame->draw_rect(bx,by+bh-(focused ? 2.f : 1.f),bw,focused ? 2.f : 1.f,focused ? lagoon : tint(0x78D5CC66));
             const float ts=spacious ? 16.f : 13.f;
             const float tx=bx+10, ty=by+(bh-ts)/2-1;
             if(owner_item.text.empty() && !focused) {
@@ -905,7 +1004,7 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
         frame->draw_rect(left+width-3,top+header+tabsHeight+(first-begin)*(track-thumb)/(rows.size()-begin-count),2,thumb,lagoon);
     }
     const float footer=top+panel_h-footerHeight;
-    frame->draw_rect(left,footer,width,footerHeight,with_opacity(0x172E39FF,opacity));
+    frame->draw_rect(left,footer,width,footerHeight,with_opacity(tint(0x172E39FF),opacity));
     y=footer+(portrait ? 8.f : 3.f);
     if(warns) {
         if(selected>=begin && items[current.item].callbacks.experimental) {
@@ -985,12 +1084,12 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
     ddH=(std::min)(ddH,(std::max)(featureH,ddLimit));
     dropdown_bounds={ddX,ddTop,ddW,ddH};
     targets.push_back({ddX,ddTop,ddW,ddH,0,Hit::Dropdown,0});
-    frame->draw_rect(ddX-1,ddTop-1,ddW+2,ddH+2,with_opacity(0x2B5560FF,(std::max)(opacity,90)));
-    frame->draw_rect(ddX,ddTop,ddW,ddH,with_opacity(0x0D1B24FF,(std::max)(opacity,94)));
+    frame->draw_rect(ddX-1,ddTop-1,ddW+2,ddH+2,with_opacity(tint(0x2B5560FF),(std::max)(opacity,90)));
+    frame->draw_rect(ddX,ddTop,ddW,ddH,with_opacity(tint(0x0D1B24FF),(std::max)(opacity,94)));
     const float ix=ddX+12, iright=ddX+ddW-12;
     float yy=ddTop+4;
     if(!n) {
-        draw_text(frame,ix,yy+(featureH-15)/2,15,0x8FC9C4FF,translate("Sonuç yok"));
+        draw_text(frame,ix,yy+(featureH-15)/2,15,tint(0x8FC9C4FF),translate("Sonuç yok"));
         return;
     }
     const float tagSize=spacious ? 13.f : 11.f, labelSize=spacious ? 17.f : 14.f, detailSize=spacious ? 13.f : 11.f;
@@ -999,8 +1098,8 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
         if(group_start(k)) {
             const char* heading=sug.kind==Suggestion::Feature ? translate("Özellikler") :
                 translate(search_sources[sug.source].title.c_str());
-            if(k) frame->draw_rect(ddX+8,yy+2,ddW-16,1,0x2B556099);
-            draw_text(frame,ix,yy+(headH-tagSize)/2,tagSize,0xFFAB88FF,heading);
+            if(k) frame->draw_rect(ddX+8,yy+2,ddW-16,1,tint(0x2B556099));
+            draw_text(frame,ix,yy+(headH-tagSize)/2,tagSize,tint(0xFFAB88FF),heading);
             yy+=headH;
         }
         const float rh=sug.kind==Suggestion::Feature ? featureH : answerH;
@@ -1008,29 +1107,29 @@ void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, co
         targets.push_back(hit);
         const bool mark=k==suggestion_selected;
         if(mark) {
-            frame->draw_rect(ddX+2,yy,ddW-4,rh-2,0x234953FF);
+            frame->draw_rect(ddX+2,yy,ddW-4,rh-2,tint(0x234953FF));
             frame->draw_rect(ddX+2,yy,3,rh-2,coral);
-        } else if(hit.contains(pointer_x,pointer_y)) frame->draw_rect(ddX+2,yy,ddW-4,rh-2,0x172E39FF);
+        } else if(hit.contains(pointer_x,pointer_y)) frame->draw_rect(ddX+2,yy,ddW-4,rh-2,tint(0x172E39FF));
         if(sug.kind==Suggestion::Feature) {
             const Item& item=items[sug.item];
             const std::string tag=item.section.empty() ? std::string{} : translate(item.section.c_str());
             const float tw=tag.empty() ? 0.f : text_width(frame,tagSize,tag.c_str())+12.f;
             if(!tag.empty()) {
                 const float th=tagSize+6.f, ty=yy+(rh-2-th)/2;
-                frame->draw_rect(iright-tw,ty,tw,th,mark ? 0x2E6470FF : 0x1C3A46FF);
-                draw_text(frame,iright-tw+6.f,ty+2.f,tagSize,mark ? 0xF5D7A8FF : 0x8FC9C4FF,tag.c_str());
+                frame->draw_rect(iright-tw,ty,tw,th,mark ? tint(0x2E6470FF) : tint(0x1C3A46FF));
+                draw_text(frame,iright-tw+6.f,ty+2.f,tagSize,mark ? tint(0xF5D7A8FF) : tint(0x8FC9C4FF),tag.c_str());
             }
             draw_text(frame,ix+4,yy+(rh-2-labelSize)/2-1,labelSize,mark ? shell : 0xDCE8EBFF,
                 fit(translate(item.label.c_str()),labelSize,iright-tw-14-ix).c_str());
         } else {
             const float iconSize=spacious ? 24.f : 18.f, box=iconSize+10.f;
             const float bx=ix+2, by=yy+(rh-2-box)/2;
-            frame->draw_rect(bx,by,box,box,mark ? 0x2E6470FF : 0x16303BFF);
+            frame->draw_rect(bx,by,box,box,mark ? tint(0x2E6470FF) : tint(0x16303BFF));
             draw_icon(frame,sug.entry.icon,bx+5,by+5,iconSize,mark ? coral : lagoon);
             const float tx=bx+box+10, troom=iright-tx;
             const float gap=(rh-2-labelSize-detailSize-3)/2;
             draw_text(frame,tx,yy+gap-1,labelSize,mark ? shell : 0xDCE8EBFF,fit(sug.entry.label,labelSize,troom).c_str());
-            draw_text(frame,tx,yy+gap+labelSize+2,detailSize,mark ? 0xF5D7A8FF : 0x8FC9C4FF,fit(sug.entry.detail,detailSize,troom).c_str());
+            draw_text(frame,tx,yy+gap+labelSize+2,detailSize,mark ? tint(0xF5D7A8FF) : tint(0x8FC9C4FF),fit(sug.entry.detail,detailSize,troom).c_str());
         }
         yy+=rh;
     }
@@ -1282,8 +1381,8 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
         if(row.id!="reset" && row.id!="update") item.value=setting_value;
         if(row.id=="language" || row.id=="opacity" || row.id=="close_on_outside" || row.id=="version_display" || row.id=="spam_protection" ||
             row.id=="discord_presence" || row.id=="auto_update" || speed_setting(row.id) || choice_index(row.id)>=0) item.on_adjust=setting_adjust;
-        // New in this release.
-        item.experimental=choice_index(row.id)>=0 || row.id=="menu.toggle_pad";
+        // New in this release. The theme only changes colours.
+        item.experimental=(choice_index(row.id)>=0 && row.id!="menu_theme") || row.id=="menu.toggle_pad";
         api_add_item(&item);
     };
     {

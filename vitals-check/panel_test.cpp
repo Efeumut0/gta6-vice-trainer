@@ -1,5 +1,5 @@
 #include "menu.cpp"
-#include "external_compose.h"
+#include "external_draw.h"
 #include <cstdlib>
 namespace host {
 static std::vector<std::string> trace_lines;
@@ -284,7 +284,7 @@ static void preferences_interactions() {
     menu::api()->add_item(&action);
     int page=1;
     menu::api()->add_settings(&page,1);
-    if(menu::items.size()!=25) std::exit(26); // the action, 12 general rows, reset, ten controls, its shortcut
+    if(menu::items.size()!=26) std::exit(26); // the action, 13 general rows, reset, ten controls, its shortcut
     victory_mod_frame f{};
     f.width=1280;f.height=720;w=1280;h=720;
     f.draw_rect=rect; f.draw_text=text; f.measure_text=measure; f.delta_seconds=.1f;
@@ -317,6 +317,9 @@ static void preferences_interactions() {
     menu::selected=10;tick(VK_LEFT);
     if(menu::api()->setting_number("speedometer")!=0 || menu::api()->setting_number("speedometer_place")!=3) std::exit(113);
     tick(VK_RIGHT);
+    menu::selected=12;tick(VK_RIGHT);
+    if(!menu::winter_theme() || menu_preferences::load(menu_preferences::file()).choice[menu_preferences::Theme]!=1) std::exit(114);
+    tick(VK_LEFT); if(menu::winter_theme()) std::exit(114);
     menu::settings_section=0;menu::selected=2;
     tick(VK_RIGHT);
     if(menu::preferences.transparency!=10) std::exit(27);
@@ -647,7 +650,55 @@ static void translation_checks(){
     table(menu::portuguese,"Portuguese"); table(menu::russian,"Russian");
     for(const auto& t:menu::translations) if(places(t.turkish)!=places(t.text)) {std::printf("English: %s\n",t.text);std::exit(152);}
 }
+// The winter theme on the external window's own renderer: it stays inside the header, and drawing only
+// what changed gives the same picture as drawing everything.
+static void winter_checks(){
+    using namespace external_draw;
+    menu::items.clear();
+    for(int i=0;i<9;++i){menu::Item item{};item.label="Item "+std::to_string(i);item.owner_name="GTA 6 Vice Trainer";menu::items.push_back(item);}
+    std::vector<menu::Row> rows(9);for(size_t i=0;i<rows.size();++i){rows[i].item=i;strcpy_s(rows[i].value,"ON");}
+    const auto saved=menu::preferences;
+    menu::preferences.transparency=40;
+    external_dc=CreateCompatibleDC(nullptr);
+    victory_mod_frame f{};f.struct_size=sizeof(f);f.delta_seconds=.05f;
+    f.draw_text=external_draw_text;f.draw_rect=external_draw_rect;f.draw_polyline=external_draw_polyline;f.measure_text=external_measure_text;
+    for(auto [width,height]:{std::pair{320,200},{864,776},{1920,1080}}) {
+        f.width=width;f.height=height;
+        ExternalSurface surface;
+        const auto draw=[&]{external_commands.clear();menu::draw_panel(&f,rows,{"Wallet"},"Description");
+            if(!external_surface_fit(&surface,width,height)) std::exit(160);
+            return external_bounds(surface);};
+        menu::selected=2;
+        menu::preferences.choice[menu_preferences::Theme]=0;
+        const RECT classic=draw(); auto last=external_commands;
+        draw(); const RECT still=external_changed(last,classic);
+        if(still.right>still.left) std::exit(161); // the classic theme is still
+        menu::preferences.choice[menu_preferences::Theme]=1;
+        const RECT bounds=draw();
+        if(!EqualRect(&bounds,&classic)) std::exit(162); // nothing hangs out of the panel
+        external_render(surface,bounds); last=external_commands;
+        const size_t pixels=static_cast<size_t>(width)*height;
+        int moved=0;
+        for(int i=0;i<60;++i) {
+            if(i==30) menu::selected=5;
+            draw();
+            const RECT area=external_changed(last,bounds);
+            if(area.right>area.left) {++moved;external_render(surface,area);}
+            if(i!=30 && area.bottom>bounds.top+80) std::exit(163);
+            last=external_commands;
+            if(i%10 && i!=30) continue;
+            const std::vector<uint32_t> partial(surface.pixels,surface.pixels+pixels);
+            external_render(surface,bounds);
+            if(!std::equal(partial.begin(),partial.end(),surface.pixels)) std::exit(164);
+        }
+        if(moved<40) std::exit(165);
+        SelectObject(external_dc,GetStockObject(BLACK_PEN));
+    }
+    DeleteDC(external_dc);external_dc=nullptr;
+    menu::preferences=saved;menu::selected=0;menu::items.clear();
+}
 int main(){
+winter_checks();puts("Winter theme moves in the header only, and partial drawing matches");
 translation_checks();puts("Translated texts keep their number places");
 experimental_checks();puts("Experimental rows carry their tag and the red warning");
 for(int i=0;i<38;++i){menu::Item item{};item.label="Item "+std::to_string(i);item.owner_name="CHEAT MENU";menu::items.push_back(item);}

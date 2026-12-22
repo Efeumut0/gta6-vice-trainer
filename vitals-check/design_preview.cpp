@@ -2,6 +2,8 @@
 #include "../cheat-source/src/extras_catalog.h"
 #include "../cheat-source/src/places_catalog.h"
 #include "../cheat-source/src/speedometer.h"
+#include "external_draw.h"
+#include <chrono>
 #include <fstream>
 namespace host {
 void enter_mod(void*){} void leave_mod(){} void fault_mod(void*) noexcept {}
@@ -89,4 +91,42 @@ int main(){
         draw(x+28,y+52,13,0xFFF1DAFF,icon.name);++k;
     }
     save("work/menu-icons-preview.bmp",image,bits,width,height);
+    // The winter theme through the external window's own renderer, half a second apart, over a plain scene.
+    {
+        using namespace external_draw;
+        external_dc=CreateCompatibleDC(nullptr);
+        menu::search_query.clear();menu::suggestions.clear();
+        menu::preferences.choice[menu_preferences::Theme]=1;
+        victory_mod_frame f{};f.struct_size=sizeof(f);f.width=1920;f.height=1080;f.delta_seconds=.05f;
+        f.draw_text=external_draw_text;f.draw_rect=external_draw_rect;f.draw_polyline=external_draw_polyline;f.measure_text=external_measure_text;
+        static const char* names[]={"Ana menü","Hareket","Araç","Oyuncu","Dünya","Ayarlar"}; static int tab=1;
+        menu::items[0].callbacks.tab_names=names;menu::items[0].callbacks.tab_count=6;menu::items[0].callbacks.active_tab=&tab;
+        ExternalSurface surface;std::vector<ExternalCommand> last;
+        std::vector<uint32_t> strip;int strip_w=0; // sixty headers under each other, 0.05 s apart
+        double whole=0,part=0;int parts=0;
+        for(int i=0;i<200;++i){
+            external_commands.clear();menu::selected=2;
+            menu::draw_panel(&f,rows,{"Nakit $240     Banka $1,500"},extras::features[0].description);
+            external_surface_fit(&surface,1920,1080);
+            const RECT b=external_bounds(surface);
+            const auto timed=[&](const RECT& area){const auto t=std::chrono::steady_clock::now();external_render(surface,area);
+                return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count();};
+            if(i>100){const RECT area=external_changed(last,b);if(area.right>area.left){part+=timed(area);++parts;}}
+            whole+=timed(b);last=external_commands;
+            if(i>=100 && i<160){
+                strip_w=b.right-b.left;
+                for(int y=b.top;y<b.top+110;++y)strip.insert(strip.end(),surface.pixels+size_t(y)*1920+b.left,surface.pixels+size_t(y)*1920+b.right);
+            }
+            if(i==100 || i==110 || i==120){
+                const int w=b.right-b.left,h=b.bottom-b.top;
+                std::vector<uint32_t> shot(size_t(w)*h);
+                for(int y=0;y<h;++y)for(int x=0;x<w;++x)shot[size_t(y)*w+x]=surface.pixels[size_t(y+b.top)*1920+x+b.left];
+                BITMAPINFO small=image;small.bmiHeader.biWidth=w;small.bmiHeader.biHeight=-h;
+                save(("work/menu-winter-"+std::to_string(i)+".bmp").c_str(),small,shot.data(),w,h);
+            }
+        }
+        BITMAPINFO film=image;film.bmiHeader.biWidth=strip_w;film.bmiHeader.biHeight=-6600;
+        save("work/menu-winter-strip.bmp",film,strip.data(),strip_w,6600);
+        std::printf("winter theme: whole panel %.2f ms, what changed %.2f ms\n",whole/200,part/(std::max)(parts,1));
+    }
 }
