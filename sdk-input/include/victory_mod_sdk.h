@@ -314,6 +314,9 @@ typedef struct victory_menu_api {
     /* Changes and saves a number setting (ids as setting_number), kept within its limits.
      * Returns the value now set, or 0 for an id it does not know. */
     int(VICTORY_MOD_CALL* set_setting_number)(const char* id, int value);
+    /* A progress bar with a line under it at the top left of the screen, menu open or not: one per mod,
+     * in bytes. It stays until the next call; an empty or null text takes it away. */
+    void(VICTORY_MOD_CALL* set_progress)(const char* utf8_text, uint64_t done, uint64_t total);
 } victory_menu_api;
 
 typedef struct victory_mod_host_api {

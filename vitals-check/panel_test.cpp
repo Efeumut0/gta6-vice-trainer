@@ -439,6 +439,17 @@ static void preferences_interactions() {
     capture_updates=false;
     if(!displayed("Downloading update · v0.14.2 · 25% (1.0 / 4.0 MB)")) std::exit(38);
     update_text.clear();
+    // A mod's own progress bar goes under the update's, and leaves with the mod.
+    static int one,two;
+    menu::set_current(&one,"One"); menu::api()->set_progress("First files",1,2); menu::api()->set_progress("First files",3,4);
+    menu::set_current(&two,"Two"); menu::api()->set_progress("Second files",1048576,0);
+    menu::set_current(nullptr,nullptr); menu::api()->set_progress("Nobody's",1,2);
+    capture_updates=true; tick(); capture_updates=false;
+    if(!displayed("First files · 75% (0.0 / 0.0 MB)") || !displayed("Second files") || displayed("Nobody's")) std::exit(160);
+    menu::set_current(&two,"Two"); menu::api()->set_progress(nullptr,0,0); menu::set_current(nullptr,nullptr);
+    menu::remove_owner(&one);
+    if(!menu::progress_bars.empty()) std::exit(161);
+    update_text.clear();
     menu::show_update(*update_feed::parse("downloaded|0.14.1|0.14.2"),true);
     menu::show_update(*update_feed::parse("installed|0.14.0|0.14.1"),false);
     if(!menu::installed_transition.empty()) std::exit(35);

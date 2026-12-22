@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <windows.h>
 #include "../sdk-input/src/game/teleport_write.h"
+#include "../cheat-source/src/emote_pack.h"
 #include "../cheat-source/src/last_cheats.h"
 #include <filesystem>
 #include <fstream>
@@ -34,6 +35,59 @@ static auto& find(const char* label){
     std::exit(2);
 }
 static void activate(const char* label){auto& r=find(label); r.on_activate(r.user);}
+// The emote wheel's files: nothing is downloaded without a second press, and the wheel switches itself on only once
+// the player is in the world.
+static void check_emote_files(const victory_mod_descriptor& trainer,victory_mod_frame& frame){
+    wchar_t path[MAX_PATH];
+    GetModuleFileNameW(nullptr,path,MAX_PATH);
+    const auto stub=LoadLibraryW((std::filesystem::path(path).parent_path()/L"stub"/L"PlayerVitals.dll").c_str());
+    require(stub!=nullptr);
+    const auto number=[&](const char* name)->int&{return *reinterpret_cast<int*>(GetProcAddress(stub,name));};
+    int &status=number("stub_status"),&world=number("stub_world"),&on=number("stub_on");
+    int &starts=number("stub_starts"),&cancels=number("stub_cancels"),&submits=number("stub_submits");
+    auto& done=*reinterpret_cast<uint64_t*>(GetProcAddress(stub,"stub_done"));
+    static std::string bar,notice;
+    static uint64_t part;
+    menu.set_progress=[](const char* text,uint64_t now,uint64_t){bar=text ? text : "";part=now;};
+    menu.notify=[](victory_menu_tone,const char* text){notice=text;};
+    const auto press=[]{activate("Dans çarkı");};
+    const auto next=[&]{trainer.on_frame(&frame);};
+    const auto shown=[&]{char value[64]{};auto& r=find("Dans çarkı");r.value(r.user,value,sizeof(value));return std::string(value);};
+    next();
+    require(bar.empty() && shown()=="Kapalı");
+    press();
+    require(!starts && message=="Dans dosyaları yok: GitHub'dan 600 MB inecek. Onaylamak için 6 saniye içinde tekrar bas" && notice==message);
+    Sleep(6100); // too late: it asks again
+    press(); require(!starts);
+    press(); require(starts==1 && !submits);
+    done=150ull<<20; next();
+    require(bar=="Dans dosyaları iniyor" && part==done && shown()=="25%");
+    status=emote_pack::Reconnecting; next();
+    require(bar=="Dans dosyaları: bağlantı bekleniyor" && shown()=="Bekliyor");
+    press(); require(!cancels);
+    press(); require(cancels==1);
+    status=emote_pack::Stopped; next();
+    require(bar.empty() && shown()=="Kapalı" && notice.starts_with("İndirme durdu"));
+    press(); require(starts==1 && message.starts_with("Dans dosyalarının kalan 450 MB'ı inecek"));
+    press(); require(starts==2);
+    status=emote_pack::Checking; next(); require(bar=="Dans dosyaları denetleniyor");
+    status=emote_pack::Unpacking; next(); require(bar=="Dans dosyaları açılıyor");
+    number("stub_missing")=0; status=emote_pack::Finished; next();
+    require(bar.empty() && notice=="Dans dosyaları kuruldu" && tone==VICTORY_MENU_GOOD);
+    for(int i=0;i<5;++i) next();
+    require(!submits); // still loading
+    world=1; next(); next();
+    require(submits==1);
+    on=1; press(); require(submits==2 && starts==2); // switching it off asks nothing
+    on=0; press(); require(submits==3 && starts==2); // the files are here
+    number("stub_missing")=1; status=emote_pack::Idle; done=0;
+    press(); press(); status=emote_pack::NoSpace; next();
+    require(tone==VICTORY_MENU_BAD && notice=="Dans dosyaları için diskte 1,2 GB boş yer gerekiyor");
+    for(int i=0;i<5;++i) next();
+    require(submits==3 && bar.empty());
+    done=600ull<<20; press(); require(starts==4); // downloaded, the game was closed before it was unpacked
+    status=emote_pack::Finished; next(); require(submits==4);
+}
 static void check_teleport_writes() {
     static std::array<int,3> positions{};
     static int fail_write, unreadable;
@@ -208,7 +262,7 @@ int wmain(int argc,wchar_t** argv){
     auto& cat=find("Kategori");
     // Movement, Vehicle, Player and World also list their home rows; Player adds the weapon class rows
     // (the model rows need PlayerVitals, which this test has not loaded). The category strip is one of them.
-    for(int count:{19,26,39,21}){
+    for(int count:{23,26,40,21}){
         cat.on_activate(cat.user);
         int shown=0;for(const auto& r:rows)if(r.visible && r.visible(r.user))++shown;
         require(shown==count);
@@ -460,6 +514,7 @@ int wmain(int argc,wchar_t** argv){
         require(godCalls==0); // not in the world: PlayerVitals is not loaded here
     }
     require(message=="Oyuna girince son hileler kendiliğinden açılacak");
+    check_emote_files(*query(),frame);
     query()->on_unload();
     std::error_code cleanup;
     std::filesystem::remove_all(folder,cleanup);

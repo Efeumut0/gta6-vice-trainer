@@ -21,6 +21,7 @@
 #include "MinHook.h"
 #include "core.h"
 #include "../sdk/inc/main.h"
+#include "../emotes/host.h"
 
 void runVitals();
 
@@ -620,6 +621,7 @@ DWORD WINAPI start(void*) {
 #else
     inputStartMouse();
     scriptRegister(g_self, runVitals);
+    emotes::start(g_self);
 #endif
     st = MH_EnableHook(target);
     if (st != MH_OK) {

@@ -45,6 +45,16 @@ Check that VODKA's `LARP_NO_MODS` setting is not `1`, because that turns mod loa
 - Open **Ayarlar / Settings** to switch between Turkish and English, remap menu controls, or set a shortcut for any trainer action. A shortcut applies the action's selected value, including when the panel is closed. Press **Esc** to cancel assignment or **Backspace** to clear an action shortcut. Language and key bindings are saved across sessions.
 - For vehicle actions, point the camera at a car and choose **Araç → Baktığım aracı seç**. Check the displayed model before applying an action. Choose **Araç hedefini bırak** to clear the target.
 
+## Emote wheel
+
+**Movement → Emote wheel** (experimental) adds the dances of [VI Emotes](https://github.com/skicarver522/VI-Emotes). It is off by default. The code is built into the trainer, but the animations, pictures and music are not. The first time you switch the wheel on, the trainer asks to download them (566 MB) from the VI Emotes releases on GitHub. Nothing is downloaded until you press the row a second time.
+
+The download runs while you play, with its progress at the top left. A lost connection or a closed game costs nothing: it carries on from where it was. Press the row twice while it runs to stop it. The file's SHA-256 is checked before anything is unpacked, only the dance files are taken out of it, and the wheel switches itself on when they are in `mods\VIEmotes`. This needs 1.2 GB of free space, about half of which is given back at the end.
+
+To do it by hand, take the `vi_emotes` folder out of the `scripts` folder of `VI-Emotes-v2.0.1.zip` and put it in your mod folder as `VIEmotes`. Do not install the VI Emotes mod itself next to the trainer.
+
+Hold **B**, or **D-pad left** on a pad, pick a dance and let go. Walk to stop.
+
 ## Updates
 
 Automatic updates are on by default and can be turned off in **Settings → Automatic updates**. While on, the trainer starts checking about three seconds after startup, checks again every ten minutes, and downloads a newer signed release when available. **Settings → Download update** starts the same check on demand, whether automatic updates are on or off. Top-screen notices show the version being downloaded and when the package is ready. The F5 label continues to show the running version while an update is pending. Installation waits until the game closes, and the next launch shows the completed version change.
@@ -62,6 +72,9 @@ On Windows, run `pwsh -File scripts/build.ps1` with Visual Studio 2022, CMake an
 - **oakboat and the gta6master contributors** for the vehicle identity, lock, tracker, fuel, nitrous, relationship, and criminal record references in [gta6master](https://github.com/oakboat/gta6master).
 - **modpapi and the ScriptHook VI contributors** for the native signatures and vehicle records in [ScriptHook VI](https://github.com/modpapi/scripthook-vi).
 - **ACDevkit, Kyuhl and the Kerosene contributors** for the map fog method and the place list in [Kerosene](https://github.com/ACDevkit/Kerosene).
+- **Dev-gu and the Riptide contributors** for the methods and game addresses behind many of the player, police, vehicle, weather and bank features in [Riptide](https://github.com/Dev-gu/Riptide), which is based on Kerosene.
+- **Senescento** for telling hits apart from story events in [VI - Damage Received Modifier](https://github.com/Senescento/VI-DamageReceivedModifier), used by the damage taken setting.
+- **skicarver522 and the VI Emotes contributors** for the emote wheel, its dance engine and gameplay in [VI Emotes](https://github.com/skicarver522/VI-Emotes). The animations, pictures and music are not included.
 - **gtadb.org and contributors** for the place positions in [GTA VI Landmarks Data](https://map.gtadb.org) (CC BY 4.0), used by the place discovery tour.
 - **NotHGM and contributors** for weapon type names in [gta6-hash-database](https://github.com/NotHGM/gta6-hash-database).
 - **ghstace and the GHST Trainer contributors** for the look-target and nitrous examples in [GHST Trainer](https://github.com/ghstace/ghst-trainer).

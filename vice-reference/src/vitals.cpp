@@ -1,6 +1,7 @@
 #define VICEHOOK_BUILDING
 #include "../sdk/inc/natives.h"
 #include "core.h"
+#include "../emotes/host.h"
 #include <atomic>
 #include <cmath>
 #include <algorithm>

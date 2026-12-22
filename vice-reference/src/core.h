@@ -54,6 +54,8 @@ bool padSticksRaw(float sticks[4]);
 bool rawMouseTake(long& dx, long& dy);
 // Mouse wheel turned since the last call, read the same way: WHEEL_DELTA (120) a notch, up positive.
 int rawWheelTake();
+// Both once more, counted apart: taking them here leaves the two above alone.
+void watchMouseTake(long& dx, long& dy, int& wheel);
 // LARP's mouse settings (Larp\controls.ini): look sensitivity and inverted up and down.
 void larpMouseSettings(float& sensitivity, bool& invertY);
 void inputEndFrame();

@@ -12,7 +12,7 @@ namespace last_cheats {
 enum Slot { God, Ammo, Jam, Wanted, Stamina, Focus, Jump, Run, NoRagdoll, RapidFire, Explosive, OneShot,
     Nitro, AutoRepair, FreezeClock, Speed, Weather, Gravity, Traffic, Peds, Scatter,
     Invisible, Breath, PoliceIgnore, NoRecoil, IndoorRun, WaterWalk, SuperPowers,
-    VehicleArmour, EnginePower, TopSpeed, Rain, Snow, Wind, SlotCount };
+    VehicleArmour, EnginePower, TopSpeed, Rain, Snow, Wind, DamageTaken, SlotCount };
 struct Entry { const char* key; const char* label; int extra; int count; }; // extra: extras::Id, or -1
 // No clip, free cam and one-off actions are left out: coming back mid-flight or repeating a teleport is not
 // what "carry on" means.
@@ -51,6 +51,7 @@ inline constexpr Entry entries[] = {
     {"rain", nullptr, extras::Rain, 0},
     {"snow", nullptr, extras::Snow, 0},
     {"wind", nullptr, extras::Wind, 0},
+    {"damage_taken", nullptr, extras::DamageTaken, 0},
 };
 static_assert(std::size(entries) == SlotCount);
 

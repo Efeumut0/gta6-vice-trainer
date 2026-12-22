@@ -42,6 +42,7 @@ using RawFn = UINT(WINAPI*)(HRAWINPUT, UINT, LPVOID, PUINT, UINT);
 RawFn g_raw;
 std::atomic<long long> g_mouseX, g_mouseY;
 std::atomic<int> g_wheel;  // WHEEL_DELTA (120) a notch, up positive
+std::atomic<long> g_watchX, g_watchY, g_watchWheel;  // the same once more, for the emote wheel
 std::atomic<HRAWINPUT> g_lastRaw{nullptr};
 
 UINT WINAPI hkRaw(HRAWINPUT input, UINT command, LPVOID data, PUINT size, UINT header) {
@@ -52,9 +53,13 @@ UINT WINAPI hkRaw(HRAWINPUT input, UINT command, LPVOID data, PUINT size, UINT h
             if (!(raw->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
                 g_mouseX += raw->data.mouse.lLastX;
                 g_mouseY += raw->data.mouse.lLastY;
+                g_watchX += raw->data.mouse.lLastX;
+                g_watchY += raw->data.mouse.lLastY;
             }
-            if (raw->data.mouse.usButtonFlags & RI_MOUSE_WHEEL)
+            if (raw->data.mouse.usButtonFlags & RI_MOUSE_WHEEL) {
                 g_wheel += static_cast<SHORT>(raw->data.mouse.usButtonData);
+                g_watchWheel += static_cast<SHORT>(raw->data.mouse.usButtonData);
+            }
         }
     }
     return r;
@@ -180,6 +185,12 @@ bool rawMouseTake(long& dx, long& dy) {
 }
 
 int rawWheelTake() { return g_wheel.exchange(0); }
+
+void watchMouseTake(long& dx, long& dy, int& wheel) {
+    dx = g_watchX.exchange(0);
+    dy = g_watchY.exchange(0);
+    wheel = static_cast<int>(g_watchWheel.exchange(0));
+}
 
 void larpMouseSettings(float& sensitivity, bool& invertY) {
     sensitivity = 1.f;

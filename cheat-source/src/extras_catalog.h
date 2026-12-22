@@ -11,15 +11,18 @@ inline constexpr int discover_place_count = 1410; // vice-reference/src/discover
 inline constexpr int set_speed = 7; // extraControl: id 0 noclip, 1 free cam; option metres per second
 inline constexpr int take_wheel = 8; // extraControl: mouse wheel notches since the last call, up positive
 inline constexpr int in_world = 9; // extraControl: 1 while the player has been in the world for a few seconds
+inline constexpr int menu_open = 10; // extraControl: called every frame the menu is open, so its keys do not open the emote wheel
 inline constexpr int tagged_results = 5, submit_action = 6, toggle_at_execution = 63;
 inline constexpr int option_slots = 64; // a queued command is id * option_slots + option
 inline constexpr int not_supported = -25, already_done = -26, story_only = -27, search_running = -28;
 inline constexpr int no_strike_target = -29, strike_too_close = -30, drive_first = -31;
+inline constexpr int emote_files_missing = -32, emote_other_mod = -33;
 enum Id { Jump, Run, Launch, Step, Partner, Bring, Repair, Wash, Tyres, Flip, Boost, Stop, CarJump, Doors, Engine, Headlights, AutoRepair, Nearest, Kit, Stars, AllVitals, Clock, ShiftClock, FreezeClock, Slow, Weather, Gravity, Traffic, Peds, Scatter, Radio, Camera, Effects, RemoveTracker, DisableAlarm, Refuel, Nitro, ExplosiveAmmo, OneShotKill, Noclip, SelectVehicleTarget, ClearVehicleTarget, Freecam, FreecamTeleport, NoRagdoll, Relationship, CriminalRecord, RevealMap, DiscoverPlaces, RapidFire, FreecamPause,
     // New in this release, all marked experimental until they prove themselves.
     PoliceIgnore, ClearWanted, ClearHeat, NoRecoil, Airstrike, Invisible, Breath, SuperPowers, Training, BodyShape,
     CharacterFix, SwitchLead, IndoorRun, HeroFlight, WaterWalk, VehicleArmour, EnginePower, TopSpeed, Cruise,
-    CleanSpawned, VehiclePreview, Rain, Snow, Wind, Lightning, ClearArea, Bodyguard, Count };
+    CleanSpawned, VehiclePreview, Rain, Snow, Wind, Lightning, ClearArea, Bodyguard, DamageTaken,
+    EmoteWheel, EmoteStop, EmoteParty, EmoteMusic, Count };
 struct Feature { Page page; const char* label; const char* description; const char* choices[36]; int count; bool toggle; bool experimental = false; };
 inline constexpr Feature features[] = {
     {Movement, "Süper zıplama", "Yaya durumdayken her zıplamaya bir kez güç katar.", {"Kapalı", "Açık"}, 2, true},
@@ -100,6 +103,11 @@ inline constexpr Feature features[] = {
     {World, "Şimşek çaktır", "Gökyüzünde bir şimşek çaktırır.", {}, 0, false, true},
     {World, "Çevreyi temizle", "Çevrendeki insanları ve araçları siler. Sana, yolcularına, aracına ve görev karakterlerine dokunmaz.", {"30 metre", "60 metre", "120 metre"}, 3, false, true},
     {Player, "Koruma çağır", "Yanına seni savunan bir koruma getirir; en fazla dört tane. Gönder hepsini yollar.", {"Çağır", "Gönder"}, 2, false, true},
+    {Player, "Alınan hasar", "Kurşun, yumruk, çarpma, patlama, yangın ve düşmeden aldığın hasarı azaltır veya artırır. Seni tek seferde öldüren darbeyi geri çevirmez.", {"Normal", "10%", "25%", "50%", "75%", "150%", "200%", "300%", "500%"}, 9, false, true},
+    {Movement, "Dans çarkı", "B tuşunu veya kolda sol yön tuşunu basılı tut, dansı seç ve bırak. Durmak için yürü. İlk açışta dans dosyaları onayınla iner (566 MB).", {"Kapalı", "Açık"}, 2, true, true},
+    {Movement, "Dansı bırak", "Senin ve katılan herkesin dansını ve müziği durdurur.", {}, 0, false, true},
+    {Movement, "Yakındakiler de dans etsin", "Bir dans başlattığında çevrendeki insanlar da katılır. Kalabalıkta oyunu yavaşlatabilir.", {"Kapalı", "25 metre", "50 metre", "100 metre"}, 4, false, true},
+    {Movement, "Dans müziği", "Dansların müziğinin sesini ayarlar. Yayın yapıyorsan kapat: şarkılar telifli.", {"Normal", "Kısık", "Kapalı"}, 3, false, true},
 };
 static_assert(sizeof(features)/sizeof(features[0]) == Count);
 }

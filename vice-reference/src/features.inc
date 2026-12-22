@@ -1,11 +1,13 @@
 // Ties the newer features into the engine: applyNew() for a menu choice, tickNew() every frame, releaseNew() on unload.
 #include "features_common.inc"
 #include "features_player.inc"
+#include "features_damage.inc"
 #include "features_police.inc"
 #include "features_powers.inc"
 #include "features_vehicle.inc"
 #include "features_world.inc"
 #include "features_bank.inc"
+#include "features_emotes.inc"
 
 // Picked up by player_model, the last step of the frame: they wait for the game.
 std::atomic<int> leadRequest{0}; // 1 switch between Jason and Lucia, 2 character fix
@@ -18,6 +20,7 @@ bool available(Id id) {
     case Airstrike: return haveNatives({0xC22B06F181160A27ull, 0xAEF704E212175383ull, 0x6256DACF8290A709ull});
     case Invisible: return haveNatives({0x37B27ED0E86B4B03ull});
     case Breath: return haveNatives({0xD7261ADD945BD73Aull});
+    case DamageTaken: return damage::supported();
     case SuperPowers: return haveNatives({0x91692E90E3664484ull, knockedOutNative, 0xB68DFF497791C813ull, 0x8173B594DC070A03ull});
     case HeroFlight: return haveNatives({0x91692E90E3664484ull, 0x5EF7C058F31248D7ull, 0x0121BBE16337CEB2ull, 0x5F709C16F2C4A451ull});
     case WaterWalk: return haveNatives({0x5D9D3FC0230C96F5ull, 0x5EF7C058F31248D7ull, 0x91692E90E3664484ull});
@@ -56,6 +59,10 @@ int applyNew(Id id, int opt, Ped p) {
         break;
     }
     case Bodyguard: return guards::start(opt);
+    case EmoteWheel: if (opt) return dance::start(); emotes::want(false); break;
+    case EmoteStop: if (!emotes::stop_dancing()) return already_done; break;
+    case EmoteParty: emotes::party(dance::radius[opt]); break;
+    case EmoteMusic: emotes::music(dance::volume[opt]); break;
     default: break; // switches and choices the tick follows
     }
     return int(id) + 1;
@@ -65,6 +72,7 @@ void tickNew(Ped p) {
     if (!started) started = activeOptions[CleanSpawned] = activeOptions[VehiclePreview] = 1;
     tickInvisible(p);
     tickBreath(p);
+    damage::tick(p);
     training::tick(p);
     body::tick(p);
     indoor::tick(p);
@@ -81,6 +89,7 @@ void tickNew(Ped p) {
     tickTelemetry(p);
     guards::tick(p);
     bank::tick(p);
+    dance::tick();
     if (p.valid()) {
         sky::tick();
         tickPopulation(p);
@@ -90,7 +99,7 @@ void tickNew(Ped p) {
 // The trainer is unloading: everything that would stay changed goes back.
 void releaseNew(Ped p) {
     for (const Id id : {PoliceIgnore, NoRecoil, Invisible, Breath, SuperPowers, BodyShape, IndoorRun, HeroFlight, WaterWalk,
-                        VehicleArmour, EnginePower, TopSpeed, Cruise, Weather, Rain, Snow, Wind, Traffic, Peds, VehiclePreview})
+                        VehicleArmour, EnginePower, TopSpeed, Cruise, Weather, Rain, Snow, Wind, Traffic, Peds, VehiclePreview, DamageTaken, EmoteWheel})
         activeOptions[id] = 0;
     letStarsGo();
     policeJob = {};
@@ -109,4 +118,5 @@ void releaseNew(Ped p) {
     sky::release();
     setTraffic(false);
     guards::dismiss();
+    dance::release();
 }

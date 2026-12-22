@@ -83,6 +83,8 @@ bool download_active = false;
 std::string download_label;
 uint64_t download_received = 0;
 uint64_t download_total = 0;
+struct Progress { void* owner; std::string text; uint64_t done, total; };
+std::vector<Progress> progress_bars; // the mods' own, under the update's
 uint32_t generation = 0; // bumped whenever items or infos change
 
 void* current_owner = nullptr;
@@ -603,24 +605,26 @@ int axis_input(const victory_mod_frame* frame, Repeat& state, int negative, int 
 
 void draw_notices(const victory_mod_frame* frame) {
     float y = 24.0f;
-    if (download_active) {
+    const auto bar = [&](const std::string& text, uint64_t done, uint64_t total) {
         constexpr float bar_width = 360.0f;
         constexpr float bar_height = 10.0f;
-        const double fraction = download_total ? std::min(1.0, static_cast<double>(download_received) / download_total) : 0.0;
+        const double fraction = total ? std::min(1.0, static_cast<double>(done) / total) : 0.0;
         frame->draw_rect(24.0f, y, bar_width, bar_height, 0xFFFFFF33);
         if (fraction > 0.0) frame->draw_rect(24.0f, y, static_cast<float>(bar_width * fraction), bar_height, tone_color(VICTORY_MENU_INFO));
         y += bar_height + 10.0f;
-        std::string line = download_label;
-        if (download_total) {
+        std::string line = text;
+        if (total) {
             const int percent = static_cast<int>(fraction * 100.0);
             char progress[96];
             std::snprintf(progress, sizeof(progress), preferences.language!=Turkish ? " · %d%% (%.1f / %.1f MB)" : " · %%%d (%.1f / %.1f MB)",
-                percent, download_received / 1048576.0, download_total / 1048576.0);
+                percent, done / 1048576.0, total / 1048576.0);
             line += progress;
         }
         draw_text(frame, 24.0f, y, 22.0f, tone_color(VICTORY_MENU_INFO), line.c_str());
         y += 36.0f;
-    }
+    };
+    if (download_active) bar(download_label, download_received, download_total);
+    for (const auto& progress : progress_bars) bar(progress.text, progress.done, progress.total);
     for (auto& notice : notices) {
         notice.left -= frame->delta_seconds;
         draw_text(frame, 24.0f, y, 22.0f, notice.tone == VICTORY_MENU_GOOD ? 0x76E6A7FF : tone_color(notice.tone),
@@ -1386,6 +1390,20 @@ int VICTORY_MOD_CALL api_set_setting_number(const char* id,int value) {
     return speed_of(preferences,id);
 }
 
+void VICTORY_MOD_CALL api_set_progress(const char* text, uint64_t done, uint64_t total) {
+    if (!current_owner) return;
+    const auto mine = std::ranges::find(progress_bars, current_owner, &Progress::owner);
+    if (!text || !*text) {
+        if (mine != progress_bars.end()) progress_bars.erase(mine);
+    } else if (mine == progress_bars.end()) {
+        progress_bars.push_back({current_owner, text, done, total});
+    } else {
+        mine->text = text;
+        mine->done = done;
+        mine->total = total;
+    }
+}
+
 const victory_menu_api menu_api = {
     sizeof(victory_menu_api),
     api_add_item,
@@ -1399,6 +1417,7 @@ const victory_menu_api menu_api = {
     api_setting_number,
     api_add_search_source,
     api_set_setting_number,
+    api_set_progress,
 };
 
 } // namespace
@@ -1424,6 +1443,7 @@ void remove_owner(void* owner) {
     std::erase_if(items, [owner](const Item& item) { return item.owner == owner; });
     std::erase_if(setting_rows,[owner](const SettingRow& row){return row.owner==owner;});
     capture_binding.clear();
+    std::erase_if(progress_bars, [owner](const Progress& progress) { return progress.owner == owner; });
     std::erase_if(infos, [owner](const Info& info) { return info.owner == owner; });
     std::erase_if(search_sources, [owner](const SearchSource& source) { return source.owner == owner; });
     suggestions.clear();

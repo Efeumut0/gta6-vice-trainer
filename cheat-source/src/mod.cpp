@@ -8,6 +8,8 @@
 #include "weapon_classes.h"
 #include "weapon_info.h"
 #include "extras_catalog.h"
+#include "emote_pack.h"
+#include "emote_texts.h"
 #include "last_cheats.h"
 #include "places_catalog.h"
 #include "ped_catalog.h"
@@ -99,6 +101,15 @@ void set_status(victory_menu_tone tone, const char* format,Args... args) {
     char text[200];
     local_format(text,sizeof(text),format,args...);
     menu->set_status(tone, text);
+}
+
+// The same, and on the screen when the menu is closed.
+template<class... Args>
+void announce(victory_menu_tone tone, const char* format, Args... args) {
+    char text[200];
+    local_format(text, sizeof(text), format, args...);
+    menu->set_status(tone, text);
+    if (!menu->is_open()) menu->notify(tone, text);
 }
 
 // "$1,234,567" (or "-$1,234").
@@ -2122,9 +2133,82 @@ void update_wanted_reset() {
 constexpr ULONGLONG reveal_confirm_ms = 4000;
 ULONGLONG reveal_confirm_until = 0, discover_cancel_until = 0;
 bool discover_running() { return extra_control(1, extras::DiscoverPlaces) > 0; }
+
+// The emote wheel's files are not part of the trainer. The first time it is switched on, a second press fetches them;
+// a press while they are on their way stops that the same way. The wheel then switches itself on.
+constexpr ULONGLONG emote_confirm_ms = 6000;
+ULONGLONG emote_confirm_until = 0;
+bool emote_wheel_wanted = false;
+int emote_files(emote_pack::Order order, uint64_t& done, uint64_t& total) {
+    static int (*ask)(int, uint64_t*, uint64_t*) = nullptr;
+    if (!ask) ask = vitals_export<int (*)(int, uint64_t*, uint64_t*)>("emotePack");
+    done = total = 0;
+    return ask ? ask(order, &done, &total) : emote_pack::Idle;
+}
+// True when the press was about the files and the wheel stays as it is.
+bool emote_files_press() {
+    uint64_t done = 0, total = 0;
+    const ULONGLONG now = GetTickCount64();
+    const bool again = now < emote_confirm_until;
+    emote_confirm_until = 0;
+    if (emote_pack::running(emote_files(emote_pack::Watch, done, total))) {
+        if (again) {
+            emote_files(emote_pack::Cancel, done, total);
+            announce(VICTORY_MENU_INFO, "İndirme durduruluyor");
+        } else {
+            emote_confirm_until = now + emote_confirm_ms;
+            announce(VICTORY_MENU_INFO, "Dans dosyaları iniyor. Durdurmak için 6 saniye içinde tekrar bas");
+        }
+        return true;
+    }
+    if (extra_control(1, extras::EmoteWheel) || emote_files(emote_pack::Look, done, total) != emote_pack::Missing) return false;
+    if (again || done == total) { // all here but not unpacked yet: nothing to agree to
+        emote_files(emote_pack::Start, done, total);
+        emote_wheel_wanted = true;
+        announce(VICTORY_MENU_INFO, "Dans dosyaları iniyor. Oynamaya devam edebilirsin");
+    } else {
+        emote_confirm_until = now + emote_confirm_ms;
+        announce(VICTORY_MENU_INFO, done ? "Dans dosyalarının kalan %d MB'ı inecek. Onaylamak için 6 saniye içinde tekrar bas" :
+            "Dans dosyaları yok: GitHub'dan %d MB inecek. Onaylamak için 6 saniye içinde tekrar bas",
+            static_cast<int>((total - done) / 1048576));
+    }
+    return true;
+}
+const char* emote_files_step(int status) {
+    return status == emote_pack::Reconnecting ? "Dans dosyaları: bağlantı bekleniyor" :
+        status == emote_pack::Checking ? "Dans dosyaları denetleniyor" :
+        status == emote_pack::Unpacking ? "Dans dosyaları açılıyor" : "Dans dosyaları iniyor";
+}
+void update_emote_files() {
+    static int last = emote_pack::Idle;
+    uint64_t done = 0, total = 0;
+    const int status = emote_files(emote_pack::Watch, done, total);
+    if (menu->struct_size >= offsetof(victory_menu_api, set_progress) + sizeof(menu->set_progress) && menu->set_progress &&
+        (emote_pack::running(status) || emote_pack::running(last)))
+        menu->set_progress(emote_pack::running(status) ? local_text(emote_files_step(status)) : nullptr, done, total);
+    if (status != std::exchange(last, status) && !emote_pack::running(status) && status != emote_pack::Idle) {
+        const auto tone = status == emote_pack::Finished ? VICTORY_MENU_GOOD :
+            status == emote_pack::Stopped ? VICTORY_MENU_INFO : VICTORY_MENU_BAD;
+        announce(tone,
+            status == emote_pack::Finished ? "Dans dosyaları kuruldu" :
+            status == emote_pack::Stopped ? "İndirme durdu. Dans çarkını açınca kaldığı yerden devam eder" :
+            status == emote_pack::NoNetwork ? "Dans dosyaları inmedi: bağlantı yok. Tekrar açınca kaldığı yerden devam eder" :
+            status == emote_pack::WrongFile ? "Dans dosyaları inmedi: GitHub'daki dosya beklenen dosya değil" :
+            status == emote_pack::Damaged ? "Dans dosyaları iki kez bozuk indi. Daha sonra tekrar dene" :
+            status == emote_pack::NoSpace ? "Dans dosyaları için diskte 1,2 GB boş yer gerekiyor" :
+            status == emote_pack::NoWrite ? "Dans dosyaları mods klasörüne yazılamadı" : "Dans dosyaları kurulamadı");
+        if (status != emote_pack::Finished) emote_wheel_wanted = false;
+    }
+    // On its own only once the player is in the world, like every other cheat.
+    if (emote_wheel_wanted && status == emote_pack::Finished && extra_control(extras::in_world) == 1) {
+        emote_wheel_wanted = false;
+        if (!extra_control(1, extras::EmoteWheel)) submit_extra(extras::EmoteWheel, 1);
+    }
+}
 void VICTORY_MOD_CALL extra_apply(void* u) {
     auto& state=*static_cast<ExtraRow*>(u);
     if(state.id==extras::Stars && wanted_reset.target>=0) { set_status(VICTORY_MENU_INFO,"Önceki işlem sürüyor"); return; }
+    if (state.id == extras::EmoteWheel && emote_files_press()) return;
     if (state.id == extras::RevealMap) {
         const ULONGLONG now = GetTickCount64();
         if (now >= reveal_confirm_until) {
@@ -2229,6 +2313,14 @@ void VICTORY_MOD_CALL extra_value(void* u,char* out,size_t n) {
         const int done=extra_control(1,state.id);
         if (done>0) local_format(out,n,"%d / %d",done,extras::discover_place_count);
         return;
+    }
+    if (state.id==extras::EmoteWheel) {
+        uint64_t done=0,total=0;
+        const int status=emote_files(emote_pack::Watch,done,total);
+        if (emote_pack::running(status)) {
+            local_format(out,n,status==emote_pack::Reconnecting ? "Bekliyor" : "%d%%",total ? static_cast<int>(done*100/total) : 0);
+            return;
+        }
     }
     if(spec.count)local_format(out,n,spec.toggle ? "%s" : "< %s >",spec.choices[spec.toggle ? !!extra_control(1,state.id) : state.choice]);
 }
@@ -2404,6 +2496,11 @@ void update_extra_result() {
         return;
     }
     if(result==extras::FreecamTeleport+1){set_status(VICTORY_MENU_GOOD,"Free cam konumuna ışınlandın");return;}
+    if(result==extras::EmoteWheel+1){
+        if(extra_control(1,extras::EmoteWheel))set_status(VICTORY_MENU_GOOD,"Dans çarkı hazır: B veya sol yön tuşunu basılı tut");
+        else set_status(VICTORY_MENU_INFO,"Dans çarkı kapandı");
+        return;
+    }
     if(result==extras::Relationship+1){set_status(VICTORY_MENU_GOOD,"İlişki puanı değişti");return;}
     if(result==extras::CriminalRecord+1){set_status(VICTORY_MENU_GOOD,"Suç sicili seviyesi değişti");return;}
     if(result==extras::DiscoverPlaces+1){set_status(VICTORY_MENU_GOOD,"Tüm yerler gezildi, başladığın yere döndün");return;}
@@ -2434,6 +2531,8 @@ void update_extra_result() {
         result==extras::no_strike_target?"Kameranın baktığı yerde hedef bulunamadı":
         result==extras::strike_too_close?"Hedef sana çok yakın. Daha uzağa bak":
         result==extras::drive_first?"Önce sürmeye başla":
+        result==extras::emote_files_missing?"Dans dosyaları yok. Dans çarkını tekrar aç":
+        result==extras::emote_other_mod?"VI Emotes modu ayrıca yüklü. İkisi birlikte çalışmaz, önce onu kaldır":
         result==extras::duplicate_request?"Önceki istek hâlâ sürüyor":result==-1?"Karakter hazır değil":"Bu işlem şu anda kullanılamıyor";
     if (tagged && action>=0 && action<extras::Count)
         set_status(VICTORY_MENU_BAD,"%s: %s",extras::features[action].label,why);
@@ -2631,6 +2730,16 @@ void draw_speedometer(const victory_mod_frame* frame) {
         {local_text("Yol"), local_text("Süre"), local_text("Ortalama"), local_text("En yüksek"), local_text("Yakıt"), local_text("Motor")});
 }
 
+// The emote wheel is drawn by PlayerVitals: it gets its words here, again whenever the language changes.
+void update_emote_texts() {
+    static void (*send)(int, const char*) = nullptr;
+    static std::string sent;
+    if (!send) send = vitals_export<void (*)(int, const char*)>("emoteText");
+    if (!send || sent == local_text(emote_text::source[emote_text::PageTitle])) return;
+    sent = local_text(emote_text::source[emote_text::PageTitle]);
+    for (int i = 0; i < emote_text::Count; ++i) send(i, local_text(emote_text::source[i]));
+}
+
 void VICTORY_MOD_CALL on_frame(const victory_mod_frame* frame) {
     if (!game || !menu) {
         frame->draw_text(24.0f, 24.0f, 20.0f, 0xFF7A7AFF, local_text("GTA 6 Vice Trainer için daha yeni bir SDK gerekiyor"));
@@ -2674,7 +2783,10 @@ void VICTORY_MOD_CALL on_frame(const victory_mod_frame* frame) {
             }
         }
     }
+    if (menu->is_open()) extra_control(extras::menu_open);
+    update_emote_texts();
     update_extra_result();
+    update_emote_files();
     update_last_session(delta);
     update_wanted_reset();
     update_weapon_give(delta);

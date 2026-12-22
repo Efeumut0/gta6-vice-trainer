@@ -1,4 +1,5 @@
 #include "../../cheat-source/src/extras_catalog.h"
+#include "../../cheat-source/src/emote_pack.h"
 #include <array>
 #include <cmath>
 #include <cctype>
@@ -1513,6 +1514,10 @@ extern "C" __declspec(dllexport) int playerVehicleState() {
 extern "C" __declspec(dllexport) int vehicleTeleportResult() {
     return extension::vehicleMoveResult.exchange(0);
 }
+// A word of the emote wheel (emote_text::Id) in the trainer's language.
+extern "C" __declspec(dllexport) void emoteText(int id,const char* utf8) { emotes::text(id,utf8); }
+// The emote wheel's files: emote_pack::Order in, emote_pack::Status and bytes out.
+extern "C" __declspec(dllexport) int emotePack(int order,uint64_t* done,uint64_t* total) { return emotes::pack(order,*done,*total); }
 extern "C" __declspec(dllexport) int extraControl(int operation,int id,int option) {
     using namespace extension;
     if(operation==2)return nextResult(false);
@@ -1520,6 +1525,7 @@ extern "C" __declspec(dllexport) int extraControl(int operation,int id,int optio
     if(operation==3)return vehicle_target::view(id);
     if(operation==4){ spamProtection.store(id!=0,std::memory_order_relaxed); return 1; }
     if(operation==in_world)return inWorld();
+    if(operation==menu_open){ dance::menuSeen=GetTickCount64(); return 1; }
     if(operation==take_wheel){
         // Whole notches only; a smooth wheel's part of a notch waits for the rest. Turned while another
         // window is in front, it does not count.

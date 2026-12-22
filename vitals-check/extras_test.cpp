@@ -9,6 +9,7 @@
 #include <cstring>
 #include <map>
 #include <vector>
+#include "emotes_stub.h"
 std::atomic<bool> ready{true};
 uint64_t currentId, failures, badId;
 bool entityAvailable=true;
@@ -78,6 +79,7 @@ std::map<uint64_t,Thing> things;
 std::map<uint64_t,uint64_t> answers;        // what a call returns, when it matters
 std::map<uint64_t,std::vector<uint64_t>> lastArgs;
 std::map<uint64_t,int> calls;
+float healthNow=100.f, vestNow=-1.f;
 bool overWater=false, playerInAir=false; float waterLevel=0.f, heightNow=0.f;
 Vector3 strikeEnd{}; bool strikeHit=true;
 struct NearList { uint64_t head[2]{}; uint64_t count=0; uint64_t other[2]{}; Entity items[16]{}; } nearPeds, nearCars;
@@ -253,6 +255,10 @@ bool newNative(uint64_t* cells){
     case 0xE2DA35F466854298ull: for(const auto& [id,c]:things)if(c.car && !c.gone && c.driver.a==args[0])cells[0]=1; return true;
     case 0xB68DFF497791C813ull: cells[0]=playerInAir; return true;
     case 0x5F709C16F2C4A451ull: cells[0]=bits(heightNow); return true;
+    case 0x158C3F087DC97878ull: cells[0]=uint64_t(int(healthNow)); return true;
+    case 0x742054EA53D89812ull: healthNow=float(int(args[2])); return true;
+    case 0x8A0D044446E8FB87ull: cells[0]=bits(int(args[2])==1?vestNow:100.f); return true;
+    case 0xC3357AF4A6E5DEC9ull: if(int(args[3])==1)std::memcpy(&vestNow,args+2,sizeof(vestNow)); return true;
     case 0xA44F6468DBED263Full: {const Vector3 v{0,1,0};std::memcpy(cells,&v,sizeof(v));return true;} // facing north
     case 0x566D8862467FF9E2ull: case 0xA7E3A4AAB81B1688ull: cells[0]=1; return true; // human, limp
     case 0x5D9D3FC0230C96F5ull: if(overWater)*reinterpret_cast<float*>(args[2])=waterLevel; cells[0]=overWater; return true;
@@ -796,6 +802,38 @@ int main(){
     toggled(Breath,1); check(number(last(0xD7261ADD945BD73Aull,2))==100000.f,Breath,10);
     toggled(Breath,0); check(number(last(0xD7261ADD945BD73Aull,2))==15.f,Breath,11);
 
+    // Damage taken: a share of each hit comes back or is taken again; what no hit caused is left alone.
+    constexpr uint64_t byPed=0xD2AD278166CB163Bull, byCar=0x219A3BDC96A283D9ull, burning=0x31DA83C1E4283C8Eull, bang=0x27D3446F29D227B9ull;
+    answers[0xA7E3A4AAB81B1688ull]=0;
+    const auto hit=[&](float health,float vest,uint64_t cause){
+        if(cause) answers[cause]=1;
+        healthNow=health; vestNow=vest; pass(1);
+        if(cause) answers[cause]=0;
+    };
+    healthNow=100; vestNow=-1;
+    toggled(DamageTaken,3); pass(1);
+    hit(80,-1,byPed); check(healthNow==90,DamageTaken,1);
+    hit(70,-1,byCar); check(healthNow==80,DamageTaken,2);
+    hit(60,-1,0); check(healthNow==60,DamageTaken,3);             // a script, a pill, drowning
+    hit(59,-1,burning); check(healthNow==59,DamageTaken,4);        // half a point waits for the next one
+    hit(58,-1,burning); check(healthNow==59,DamageTaken,5);
+    hit(0,-1,byPed); check(healthNow==0,DamageTaken,6);            // dead stays dead
+    healthNow=200; pass(1); hit(1,-1,byPed); check(healthNow==1,DamageTaken,7); // a story knock-down
+    healthNow=201; pass(1); hit(1,-1,bang); check(healthNow==101,DamageTaken,8);
+    healthNow=100; vestNow=50; pass(1); hit(100,30,byPed); check(vestNow==40 && healthNow==100,DamageTaken,9);
+    toggled(DamageTaken,7); pass(1);                               // three times
+    hit(90,40,byPed); check(healthNow==70 && vestNow==40,DamageTaken,10);
+    hit(70,30,0); check(healthNow==70 && vestNow==10,DamageTaken,11);
+    hit(70,5,0); check(healthNow==65 && vestNow==0,DamageTaken,12); // the vest runs out: the rest hits health
+    hit(30,0,byPed); check(healthNow==0,DamageTaken,13);
+    healthNow=100; vestNow=-1; pass(1);
+    things[2]={}; player={2,0}; healthNow=50; pass(1); check(healthNow==50,DamageTaken,14); // the other lead's own health
+    things.erase(2); player={1,0}; pass(1);
+    calls[0xB23102F044E65382ull]=0; pass(3); check(!calls[0xB23102F044E65382ull],DamageTaken,15);
+    pass(3); check(calls[0xB23102F044E65382ull]>0,DamageTaken,16);
+    toggled(DamageTaken,0); healthNow=100; pass(1); hit(80,-1,byPed); check(healthNow==80,DamageTaken,17);
+    healthNow=100; answers.erase(0xA7E3A4AAB81B1688ull);
+
     // Super powers: the punch throws the person in front, not the one behind nor the other lead.
     things[10]={{0,1.5f,0}}; things[11]={{0,-1.5f,0}}; things[12]={{.5f,1.5f,0}};
     answers[0xDA47D31E9BE29968ull]=12;
@@ -900,10 +938,39 @@ int main(){
     check(bankDepositResult(&was,&is)==-6 && bankDepositResult(&was,&is)==0 && bankDeposit(500)==1,ClearArea,21);
     pass(1); bankDepositResult(&was,&is);
 
+    // The emote wheel loads in the background: the answer comes when it is there, or says what is missing.
+    using emotes::State;
+    emote_stub::missing=State::NoFiles; check(ask(EmoteWheel,1)==emote_files_missing && !extraControl(1,EmoteWheel,0),EmoteWheel,1);
+    emote_stub::missing=State::OtherMod; check(ask(EmoteWheel,1)==emote_other_mod && emote_stub::now==State::Off,EmoteWheel,2);
+    emote_stub::missing=State::Off;
+    check(ask(EmoteWheel,1,3)==0 && emote_stub::now==State::Loading && !extraControl(1,EmoteWheel,0),EmoteWheel,3);
+    check(extraControl(submit_action,EmoteWheel,toggle_at_execution)==1,EmoteWheel,4); pass(1);
+    check(extraControl(2,0,0)==duplicate_request,EmoteWheel,5);
+    emote_stub::now=State::On; pass(1);
+    check(extraControl(2,0,0)==EmoteWheel+1 && extraControl(1,EmoteWheel,0)==1,EmoteWheel,6);
+    check(emote_stub::frame.in_world && !emote_stub::frame.busy,EmoteWheel,7);
+    check(extraControl(menu_open,0,0)==1,EmoteWheel,8); pass(1); check(emote_stub::frame.busy,EmoteWheel,9);
+    pass(6); check(!emote_stub::frame.busy,EmoteWheel,10);
+    answers[0x20D007B80AB8D37Full]=1; pass(1); check(!emote_stub::frame.in_world,EmoteWheel,11); answers.erase(0x20D007B80AB8D37Full);
+    answers[0x582C0998B0981713ull]=1u<<30; pass(1); answers.erase(0x582C0998B0981713ull);
+    check(emote_stub::frame.in_world,EmoteWheel,12);
+    check(ask(EmoteStop,0)==already_done,EmoteStop,1);
+    emote_stub::dancing=true; check(ask(EmoteStop,0)==EmoteStop+1 && !emote_stub::dancing,EmoteStop,2);
+    check(ask(EmoteParty,2)==EmoteParty+1 && emote_stub::metres==50,EmoteParty,2);
+    check(ask(EmoteMusic,2)==EmoteMusic+1 && emote_stub::volume==0.f,EmoteMusic,2);
+    toggled(EmoteWheel,0); check(emote_stub::now==State::Off,EmoteWheel,13);
+    check(ask(EmoteWheel,1)==0,EmoteWheel,14); emote_stub::now=State::Failed; pass(1);
+    check(extraControl(2,0,0)==not_supported && !extraControl(1,EmoteWheel,0),EmoteWheel,15);
+    ask(EmoteWheel,1); emote_stub::now=State::On; pass(1); while(extraControl(2,0,0)!=0){}
+    emoteText(0,"DANCES"); check(emote_stub::words=="DANCES",EmoteWheel,16);
+    uint64_t done=0,total=0;
+    check(emotePack(emote_pack::Start,&done,&total)==emote_pack::Downloading && emote_stub::order==emote_pack::Start && done==1 && total==2,EmoteWheel,17);
+
     // Unloading puts everything back.
     for(const Id id:{Invisible,Breath,VehicleArmour,EnginePower,TopSpeed,PoliceIgnore}) toggled(id,1);
     toggled(Weather,4);
     extension::releaseRun=true; pass(1);
+    check(emote_stub::now==State::Off && emote_stub::metres==0 && emote_stub::order==emote_pack::Cancel,EmoteWheel,20);
     check(!things[1].hidden && !things[21].safe && weather==777,Count,1);
     check(last(0x3CDC5451252F7504ull,1)==0 && number(last(0xD7261ADD945BD73Aull,2))==15.f,Count,2);
     for(const Id id:{Invisible,Breath,VehicleArmour,EnginePower,TopSpeed,PoliceIgnore,Weather}) check(extraControl(1,id,0)==0,id,99);

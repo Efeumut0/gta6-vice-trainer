@@ -23,9 +23,16 @@ add_library(minhook STATIC
   ${minhook_SOURCE_DIR}/src/hde/hde64.c)
 target_include_directories(minhook PUBLIC ${minhook_SOURCE_DIR}/include)
 
+# The emote wheel: VI Emotes (MIT, licenses/VIEmotes.txt) with a host of its own
+add_library(emotes STATIC emotes/pose_engine.cpp emotes/emote_runtime.cpp emotes/wheel_hud.cpp emotes/canvas.cpp emotes/pack.cpp emotes/host.cpp)
+set_target_properties(emotes PROPERTIES CXX_STANDARD 20)
+target_compile_definitions(emotes PRIVATE VICEHOOK_BUILDING)
+target_compile_options(emotes PRIVATE /W4 /EHsc /utf-8 /MP)
+target_link_libraries(emotes PRIVATE minhook)
+
 set(vicehook_sources src/core.cpp src/overlay.cpp src/console.cpp src/trace.cpp src/input.cpp src/spawn.cpp)
 add_library(ViceHook SHARED src/vitals.cpp ${vicehook_sources})
-target_link_libraries(ViceHook PRIVATE minhook psapi)
+target_link_libraries(ViceHook PRIVATE emotes minhook psapi)
 target_compile_options(ViceHook PRIVATE /W4 /EHa)
 set_target_properties(ViceHook PROPERTIES OUTPUT_NAME PlayerVitals)
 
@@ -52,14 +59,14 @@ install(FILES LICENSE NOTICE.txt DESTINATION .)
 # Offline check against a game dump: build/Release/selftest.exe <game_scarlett_master.exe>
 # (without an argument: the console's argument parser only)
 add_executable(selftest tests/selftest.cpp src/overlay.cpp src/console.cpp src/trace.cpp src/input.cpp src/spawn.cpp)
-target_link_libraries(selftest PRIVATE minhook psapi)
+target_link_libraries(selftest PRIVATE emotes minhook psapi)
 target_compile_options(selftest PRIVATE /EHa)
 
 # Plugin loading and hot reload with a stand-in plugin: build/Release/reloadtest.exe build/Release/testplugin.asi
 add_library(testplugin SHARED tests/testplugin.cpp)
 set_target_properties(testplugin PROPERTIES SUFFIX ".asi")
 add_executable(reloadtest tests/reloadtest.cpp src/vitals.cpp src/overlay.cpp src/console.cpp src/trace.cpp src/input.cpp src/spawn.cpp)
-target_link_libraries(reloadtest PRIVATE minhook psapi)
+target_link_libraries(reloadtest PRIVATE emotes minhook psapi)
 target_compile_options(reloadtest PRIVATE /EHa)
 
 # Spawning experiments in game (docs/SPAWNING.md): copy build/Release/SpawnLab.asi into the mods folder, then reload

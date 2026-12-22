@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "../vice-reference/src/vitals.cpp"
+#include "emotes_stub.h"
 
 #define CHECK(x) do { if (!(x)) { std::printf("Failed on line %d\n", __LINE__); std::exit(2); } } while (0)
 
