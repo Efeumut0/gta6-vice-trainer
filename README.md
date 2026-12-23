@@ -1,6 +1,6 @@
 # GTA 6 Vice Trainer
 
-An in-game trainer for GTA VI with Turkish and English menus, customizable keyboard shortcuts, and mouse controls.
+An in-game trainer for GTA VI with English, Turkish, Portuguese and Russian menus, customizable keyboard shortcuts, and mouse controls.
 
 **Made for GTA VI version 1.0.2.1 (Xbox Series build). Other game versions are not supported.**
 
@@ -44,7 +44,7 @@ Check that VODKA's `LARP_NO_MODS` setting is not `1`, because that turns mod loa
 
 - By default, **F5** opens or closes the trainer. Drag the title bar to move it. The panel keeps its position until the game closes.
 - Use **Q / E** or click a tab to switch categories. The default keys are **↑ / ↓** to select, **← / →** to adjust, and **Enter** to apply.
-- Open **Ayarlar / Settings** to switch between Turkish and English, remap menu controls, or set a shortcut for any trainer action. A shortcut applies the action's selected value, including when the panel is closed. Press **Esc** to cancel assignment or **Backspace** to clear an action shortcut. Language and key bindings are saved across sessions.
+- Open **Ayarlar / Settings** to change the language, remap menu controls, or set a shortcut for any trainer action. A shortcut applies the action's selected value, including when the panel is closed. Press **Esc** to cancel assignment or **Backspace** to clear an action shortcut. Language and key bindings are saved across sessions.
 - For vehicle actions, point the camera at a car and choose **Araç → Baktığım aracı seç**. Check the displayed model before applying an action. Choose **Araç hedefini bırak** to clear the target.
 
 ## Emote wheel
