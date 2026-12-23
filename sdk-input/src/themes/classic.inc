@@ -4,5 +4,10 @@
 uint32_t theme_color(uint32_t classic) { return classic; }
 void draw_theme_header(const victory_mod_frame*,float,float,float,float,bool,const Hit&) {}
 void draw_theme_logo(const victory_mod_frame* frame,float cx,float cy,bool spacious) {
-    draw_sunset(frame,cx,cy,spacious ? 3.f : 2.f,theme_color(0xFFAB88FF),theme_color(0x78D5CCFF));
+    const float unit=spacious ? 3.f : 2.f;
+    constexpr int slices[]={5,9,11,12,11};
+    for(int i=0;i<5;++i) {
+        const float length=slices[i]*unit;
+        frame->draw_rect(cx-length/2,cy+(i-2)*unit*1.5f,length,unit,i<3 ? 0xFFAB88FF : 0x78D5CCFF);
+    }
 }

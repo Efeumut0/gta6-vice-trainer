@@ -80,20 +80,22 @@ void draw_theme_header(const victory_mod_frame* frame,float left,float top,float
         if(spacious) frame->draw_rect(x-1.f,y+cap+1.f,1.f,3.f,0xFFFFFF00u|static_cast<uint32_t>(light*190.f));
     }
 }
-void draw_snowflake(const victory_mod_frame* frame,float cx,float cy,float radius,uint32_t color) {
-    for(int arm=0;arm<6;++arm) {
-        const float a=arm*1.0471976f+.5235988f;
-        const auto point=[&](float r,float turn) { return std::pair{cx+std::cos(a+turn)*r,cy+std::sin(a+turn)*r}; };
-        const auto [ex,ey]=point(radius,0.f);
-        const auto [mx,my]=point(radius*.52f,0.f);
-        const auto [lx,ly]=point(radius*.86f,.36f);
-        const auto [rx,ry]=point(radius*.86f,-.36f);
-        const float stem[]={cx,cy,ex,ey}, fork[]={lx,ly,mx,my,rx,ry};
-        frame->draw_polyline(stem,2,color,radius>12.f ? 2.f : 1.f,0);
-        frame->draw_polyline(fork,3,color,1.f,0);
-    }
-}
+// The sunset logo under snow: its sun over ice, with snow on every ledge. Whole pixels, so the snow sits tight.
 void draw_theme_logo(const victory_mod_frame* frame,float cx,float cy,bool spacious) {
-    if(can_draw_lines(frame)) draw_snowflake(frame,cx,cy+(spacious ? 3.f : 1.f),spacious ? 15.f : 10.f,theme_color(0xFFF1DAFF));
-    else draw_sunset(frame,cx,cy,spacious ? 3.f : 2.f,theme_color(0xFFAB88FF),theme_color(0x78D5CCFF));
+    const float unit=spacious ? 3.f : 2.f;
+    const float middle=std::floor(cx), base=std::floor(cy)+unit;
+    constexpr int slices[]={5,9,11,12,11};
+    for(int i=0;i<5;++i) {
+        const float length=slices[i]*unit;
+        frame->draw_rect(middle-std::floor(length/2),base+std::round((i*1.5f-3.5f)*unit),length,unit,i<3 ? 0xFFAB88FF : 0x9FD4FFFF);
+    }
+    // Left, top, right and bottom from the middle, in slice heights.
+    constexpr float snow[][4]={
+        {-2.f,-4.4f,2.f,-3.9f},{-2.8f,-3.9f,2.8f,-3.2f},{-2.8f,-3.2f,-1.6f,-2.8f},{.3f,-3.2f,1.8f,-2.85f},
+        {-4.8f,-2.4f,-2.5f,-1.6f},{2.5f,-2.4f,4.8f,-1.6f},{-4.3f,-1.6f,-3.4f,-1.25f},{3.7f,-1.6f,4.5f,-1.25f},
+        {-5.8f,-.9f,-4.5f,-.15f},{4.5f,-.9f,5.8f,-.15f}};
+    for(const auto& [l,t,r,b] : snow) {
+        const float x=std::round(l*unit), y=std::round(t*unit), w=std::round(r*unit)-x, h=std::round(b*unit)-y;
+        if(w>0.f && h>0.f) frame->draw_rect(middle+x,base+y,w,h,theme_color(0xFFF1DAFF));
+    }
 }

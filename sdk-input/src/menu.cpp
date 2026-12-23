@@ -639,13 +639,6 @@ struct Row {
     char value[256]{};
 };
 
-void draw_sunset(const victory_mod_frame* frame,float cx,float cy,float unit,uint32_t sun,uint32_t water) {
-    constexpr int slices[]={5,9,11,12,11};
-    for(int i=0;i<5;++i) {
-        const float length=slices[i]*unit;
-        frame->draw_rect(cx-length/2,cy+(i-2)*unit*1.5f,length,unit,i<3 ? sun : water);
-    }
-}
 #include "themes/winter.inc"
 
 void draw_panel(const victory_mod_frame* frame, const std::vector<Row>& rows, const std::vector<std::string>& info_lines,
