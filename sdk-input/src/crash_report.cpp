@@ -1,4 +1,5 @@
 #include "crash_report.h"
+#include "session_log.h"
 
 #include <Windows.h>
 #include <DbgHelp.h>
@@ -98,6 +99,8 @@ void write_report(EXCEPTION_POINTERS* info) {
         put("  %.*s\r\n", static_cast<int>(line_size - 1), lines[i % line_count]);
     swprintf_s(path, L"%s.txt", base); // the text first: the dump is the part that can fail
     write_file(path, report, used);
+    session_log::append("\r\n", 2);
+    session_log::append(report, used); // whole, so that the one log tells the story
     swprintf_s(path, L"%s\\last.txt", directory);
     char name[64];
     const int length = std::snprintf(name, sizeof(name), "crash-%04u%02u%02u-%02u%02u%02u.txt", now.wYear, now.wMonth,

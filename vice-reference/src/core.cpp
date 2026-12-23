@@ -22,6 +22,7 @@
 #include "core.h"
 #include "../sdk/inc/main.h"
 #include "../emotes/host.h"
+#include "../../sdk-input/src/session_log.h"
 
 void runVitals();
 
@@ -82,16 +83,17 @@ int cellsOf(const char* type) {
 }
 
 void vhLog(const char* fmt, ...) {
+    char line[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    session_log::write("game", line);
     std::lock_guard<std::mutex> lock(g_logLock);
     if (!g_log) return;
     SYSTEMTIME t;
     GetLocalTime(&t);
-    fprintf(g_log, "[%02d:%02d:%02d.%03d] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
-    va_list ap;
-    va_start(ap, fmt);
-    vfprintf(g_log, fmt, ap);
-    va_end(ap);
-    fputc('\n', g_log);
+    fprintf(g_log, "[%02d:%02d:%02d.%03d] %s\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, line);
     fflush(g_log);
 }
 
@@ -761,6 +763,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     const wchar_t* logName = L"\\ViceHook.log";
 #else
     const wchar_t* logName = L"\\PlayerVitals.log";
+    session_log::open(g_dir + L"\\gta6-mod-sdk");
 #endif
     g_log = _wfsopen((g_dir + logName).c_str(), L"w", _SH_DENYNO);
     vhLog("ViceHook %d.%d.%d", kHookVersion >> 16, (kHookVersion >> 8) & 0xFF, kHookVersion & 0xFF);

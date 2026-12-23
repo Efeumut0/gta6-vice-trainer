@@ -31,7 +31,7 @@ mods\gta6-mod-sdk\GTA6ViceTrainer.dll
 mods\gta6-mod-sdk\updater\Update.ps1
 ```
 
-Check that VODKA's `LARP_NO_MODS` setting is not `1`, because that turns mod loading off. Logs are written to `mods\PlayerVitals.log` and `mods\gta6-mod-sdk\gta6-mod-sdk.log`.
+Check that VODKA's `LARP_NO_MODS` setting is not `1`, because that turns mod loading off. Logs are written to `mods\PlayerVitals.log` and `mods\gta6-mod-sdk\gta6-mod-sdk.log`. Each game start also gets one combined log, named by date and time, in `mods\gta6-mod-sdk\logs`. The newest 10 are kept. Attach the newest one to a bug report.
 
 | Launcher | Mod folder |
 |---|---|

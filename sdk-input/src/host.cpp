@@ -12,6 +12,7 @@
 #include "host.h"
 #include "crash_report.h"
 #include "discord_presence.h"
+#include "session_log.h"
 #include "pad_input.h"
 #include "key_hook.h"
 #include "update_runner.h"
@@ -138,6 +139,8 @@ void VICTORY_MOD_CALL sdk_log(victory_mod_log_level level, const char* message) 
     }
     const std::string line = std::string("[") + label + "] " + (message ? message : "") + "\r\n";
     OutputDebugStringA(("[gta6-mod-sdk] " + line).c_str());
+
+    session_log::write("menu", std::string("[") + label + "] " + (message ? message : ""));
 
     std::scoped_lock lock(log_mutex);
     const std::filesystem::path directory = sdk_directory();
@@ -1490,6 +1493,8 @@ void monitor_render_window() {
 }
 
 DWORD WINAPI start(LPVOID) {
+    session_log::open(sdk_directory().wstring());
+    session_log::trim(sdk_directory().wstring());
     sdk_log(VICTORY_MOD_LOG_INFO, "Victory Mod SDK host starting");
     host::trace("event=session_start trainer_version=" TRAINER_VERSION);
     crash_report::install(sdk_directory(), TRAINER_VERSION);
@@ -1545,6 +1550,7 @@ void log(victory_mod_log_level level, const char* message) {
 
 void trace(std::string_view message) {
     crash_report::remember(message);
+    session_log::write("trace", message);
     SYSTEMTIME time{};
     GetLocalTime(&time);
     char timestamp[60]{};
@@ -1616,6 +1622,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
         }
     } else if (reason == DLL_PROCESS_DETACH) {
         stopping = true;
+        session_log::write("menu", "[INFO] Game closed");
         crash_report::remove();
         discord_presence::stop();
         key_hook::stop();
