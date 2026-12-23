@@ -1,0 +1,34 @@
+name: Discord
+
+# pull_request_target and workflow_run can read the bot's token, so this only ever runs main's own script.
+on:
+  push:
+    branches: [main]
+  pull_request_target:
+    types: [opened, reopened, closed]
+  issues:
+    types: [opened, reopened, closed]
+  workflow_run:
+    workflows: [Build and publish trainer]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    if: github.repository == 'Efeumut0/gta6-vice-trainer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: main
+          sparse-checkout: scripts/discord.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Post to Discord
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/discord.py
