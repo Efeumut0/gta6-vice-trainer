@@ -96,7 +96,6 @@ int main(){
         using namespace external_draw;
         external_dc=CreateCompatibleDC(nullptr);
         menu::search_query.clear();menu::suggestions.clear();
-        menu::preferences.choice[menu_preferences::Theme]=1;
         victory_mod_frame f{};f.struct_size=sizeof(f);f.width=1920;f.height=1080;f.delta_seconds=.05f;
         f.draw_text=external_draw_text;f.draw_rect=external_draw_rect;f.draw_polyline=external_draw_polyline;f.measure_text=external_measure_text;
         static const char* names[]={"Ana menü","Hareket","Araç","Oyuncu","Dünya","Ayarlar"}; static int tab=1;

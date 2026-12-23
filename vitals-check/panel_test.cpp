@@ -13,9 +13,9 @@ static std::vector<std::string> update_text;
 static bool capture_updates=false;
 static std::string drawn; static float panelWidth,panelHeight,panelLeft,panelTop;
 void bounds(float x,float y,float width,float height){if(x<0||y<0||x+width>w+0.01||y+height>h+0.01) std::exit(3);}
-void rect(float x,float y,float width,float height,uint32_t color){if(color==0x101E2AFF){panelWidth=width;panelHeight=height;panelLeft=x;panelTop=y;}bounds(x,y,width,height);}
+void rect(float x,float y,float width,float height,uint32_t color){if(color==menu::theme_color(0x101E2AFF)){panelWidth=width;panelHeight=height;panelLeft=x;panelTop=y;}bounds(x,y,width,height);}
 void measure(float size,const char* s,float* width,float* height){if(width)*width=size*0.55f*strlen(s);if(height)*height=size;}
-void text(float x,float y,float size,uint32_t color,const char* s){if(capture_updates)update_text.emplace_back(s);if(capture && color==0x78D5CCFF && size!=15){if(!drawn.empty())drawn+=" ";drawn+=s;}float width;measure(size,s,&width,nullptr);bounds(x,y,width,size);if(s==menu::items[menu::selected].label)selectedVisible=true;}
+void text(float x,float y,float size,uint32_t color,const char* s){if(capture_updates)update_text.emplace_back(s);if(capture && color==menu::theme_color(0x78D5CCFF) && size!=15){if(!drawn.empty())drawn+=" ";drawn+=s;}float width;measure(size,s,&width,nullptr);bounds(x,y,width,size);if(s==menu::items[menu::selected].label)selectedVisible=true;}
 static int activeTab=0, activations=0, change=0;
 static int pressedKey=0, heldKey=0;
 static bool revealed() {
@@ -284,7 +284,7 @@ static void preferences_interactions() {
     menu::api()->add_item(&action);
     int page=1;
     menu::api()->add_settings(&page,1);
-    if(menu::items.size()!=26) std::exit(26); // the action, 13 general rows, reset, ten controls, its shortcut
+    if(menu::items.size()!=25) std::exit(26); // the action, 12 general rows, reset, ten controls, its shortcut
     victory_mod_frame f{};
     f.width=1280;f.height=720;w=1280;h=720;
     f.draw_rect=rect; f.draw_text=text; f.measure_text=measure; f.delta_seconds=.1f;
@@ -317,9 +317,10 @@ static void preferences_interactions() {
     menu::selected=10;tick(VK_LEFT);
     if(menu::api()->setting_number("speedometer")!=0 || menu::api()->setting_number("speedometer_place")!=3) std::exit(113);
     tick(VK_RIGHT);
-    menu::selected=12;tick(VK_RIGHT);
-    if(!menu::winter_theme() || menu_preferences::load(menu_preferences::file()).choice[menu_preferences::Theme]!=1) std::exit(114);
-    tick(VK_LEFT); if(menu::winter_theme()) std::exit(114);
+    // The theme is not a setting; a line 0.17.9 saved for it is passed over.
+    if(menu_preferences::choice_index("menu_theme")>=0) std::exit(114);
+    {std::ofstream(menu_preferences::file(),std::ios::app)<<"menu_theme=0\n";}
+    if(menu_preferences::load(menu_preferences::file()).choice!=menu::preferences.choice) std::exit(114);
     menu::settings_section=0;menu::selected=2;
     tick(VK_RIGHT);
     if(menu::preferences.transparency!=10) std::exit(27);
@@ -650,10 +651,15 @@ static void translation_checks(){
     table(menu::portuguese,"Portuguese"); table(menu::russian,"Russian");
     for(const auto& t:menu::translations) if(places(t.turkish)!=places(t.text)) {std::printf("English: %s\n",t.text);std::exit(152);}
 }
+// The old theme is only a file; this keeps it building.
+namespace menu::old_theme {
+#include "themes/classic.inc"
+}
 // The winter theme on the external window's own renderer: it stays inside the header, and drawing only
 // what changed gives the same picture as drawing everything.
 static void winter_checks(){
     using namespace external_draw;
+    if(menu::old_theme::theme_color(0x101E2AFF)!=0x101E2AFF || menu::theme_color(0x101E2AFF)!=0x0F1830FF) std::exit(161);
     menu::items.clear();
     for(int i=0;i<9;++i){menu::Item item{};item.label="Item "+std::to_string(i);item.owner_name="GTA 6 Vice Trainer";menu::items.push_back(item);}
     std::vector<menu::Row> rows(9);for(size_t i=0;i<rows.size();++i){rows[i].item=i;strcpy_s(rows[i].value,"ON");}
@@ -669,14 +675,15 @@ static void winter_checks(){
             if(!external_surface_fit(&surface,width,height)) std::exit(160);
             return external_bounds(surface);};
         menu::selected=2;
-        menu::preferences.choice[menu_preferences::Theme]=0;
-        const RECT classic=draw(); auto last=external_commands;
-        draw(); const RECT still=external_changed(last,classic);
-        if(still.right>still.left) std::exit(161); // the classic theme is still
-        menu::preferences.choice[menu_preferences::Theme]=1;
         const RECT bounds=draw();
-        if(!EqualRect(&bounds,&classic)) std::exit(162); // nothing hangs out of the panel
-        external_render(surface,bounds); last=external_commands;
+        // Nothing drawn hangs out of the panel; a text's box may, by its line spacing.
+        std::erase_if(external_commands,[](const ExternalCommand& command){return command.text;});
+        const RECT shapes=external_bounds(surface);
+        external_commands.resize(1); // the panel's own background
+        const RECT panel=external_bounds(surface);
+        if(!EqualRect(&shapes,&panel)) std::exit(162);
+        draw();
+        external_render(surface,bounds); auto last=external_commands;
         const size_t pixels=static_cast<size_t>(width)*height;
         int moved=0;
         for(int i=0;i<60;++i) {
