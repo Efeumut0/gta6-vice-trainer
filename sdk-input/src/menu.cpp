@@ -151,6 +151,7 @@ std::string installed_version;
 std::string installed_transition;
 bool update_pending=false;
 void (*request_update)()=nullptr;
+bool (*open_link)(const wchar_t* address)=nullptr; // in the user's browser
 
 struct Translation { std::string_view turkish; const char* text; };
 constexpr Translation translations[] = {
@@ -1185,6 +1186,13 @@ void VICTORY_MOD_CALL setting_activate(void* user) {
         save_preferences(std::move(next));
     } else if(row.id=="update") {
         if(request_update) request_update();
+    } else if(row.id=="discord_server") {
+        static ULONGLONG opened=0; // a second press while the browser is still starting opens nothing more
+        const ULONGLONG now=GetTickCount64();
+        if(opened && now-opened<3000) return;
+        const bool ok=open_link && open_link(L"https://discord.gg/uyMfgJn3vf");
+        if(ok) opened=now;
+        api_set_status(ok ? VICTORY_MENU_GOOD : VICTORY_MENU_BAD,translate(ok ? "Discord daveti tarayıcıda açılıyor" : "Tarayıcı açılamadı"));
     } else if(row.id=="reset") {
         save_preferences(preferences.options_only());
     } else {
@@ -1253,6 +1261,8 @@ void VICTORY_MOD_CALL setting_value(void* user,char* out,size_t n) {
         std::snprintf(out,n,"%s",translate(preferences.spam_protection ? "Açık" : "Kapalı"));
     } else if(row.id=="discord_presence") {
         std::snprintf(out,n,"%s",translate(preferences.discord_presence ? "Açık" : "Kapalı"));
+    } else if(row.id=="discord_server") {
+        std::snprintf(out,n,"discord.gg/uyMfgJn3vf");
     } else if(speed_setting(row.id)) {
         std::snprintf(out,n,"< %d m/s >",speed_of(preferences,row.id));
     } else if(row.id=="auto_update") {
@@ -1311,6 +1321,7 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
         add("Otomatik güncelleme","auto_update","Açıkken trainer yeni sürümleri kendisi arar ve indirir. Kapalıyken yalnızca Güncellemeyi indir ile güncellenir.");
         add("Güncellemeyi indir","update","Yeni sürüm varsa indirir. Kurulum oyun kapandıktan sonra yapılır.");
     }
+    add("Discord sunucusu","discord_server","Sunucumuzun davetini tarayıcıda açar. Hataları ve önerilerini orada yazabilirsin.");
     section=ShortcutSettings;
     add("Tuşları sıfırla","reset","Menü tuşlarını varsayılana döndürür ve işlem kısayollarını kaldırır.");
     for(auto control : controls) add(control.label,control.id,"Seç ve yeni tuşa bas. Ctrl/Shift/Alt ile veya kolda iki düğme birlikte de olur.");
@@ -1463,6 +1474,8 @@ void notify(victory_menu_tone tone, const char* text) {
     }
     notices.push_back({tone, text, notice_seconds});
 }
+
+void configure_links(bool (*opener)(const wchar_t* address)) { open_link=opener; }
 
 void configure_updates(const char* version,void (*request)()) {
     installed_version=version ? version : "";

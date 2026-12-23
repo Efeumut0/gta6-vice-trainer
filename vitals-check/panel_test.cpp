@@ -284,7 +284,7 @@ static void preferences_interactions() {
     menu::api()->add_item(&action);
     int page=1;
     menu::api()->add_settings(&page,1);
-    if(menu::items.size()!=25) std::exit(26); // the action, 12 general rows, reset, ten controls, its shortcut
+    if(menu::items.size()!=26) std::exit(26); // the action, 13 general rows, reset, ten controls, its shortcut
     victory_mod_frame f{};
     f.width=1280;f.height=720;w=1280;h=720;
     f.draw_rect=rect; f.draw_text=text; f.measure_text=measure; f.delta_seconds=.1f;
@@ -308,6 +308,20 @@ static void preferences_interactions() {
     menu::preferences.language=menu_preferences::Russian;
     if(std::string(menu::api()->translate("Bankada para öğesi bulunamadı"))!="No bank money item found") std::exit(110);
     menu::preferences.language=menu_preferences::English;
+    // The Discord row opens our invite in the browser, once for presses close together, and says so when it cannot.
+    {
+        static std::wstring opened; static int opens=0; static bool works=false;
+        menu::configure_links([](const wchar_t* address){opened=address;++opens;return works;});
+        const auto row=std::ranges::find_if(menu::items,[](const menu::Item& item){return item.label=="Discord sunucusu";});
+        if(row==menu::items.end()) std::exit(115);
+        char value[256]{}; row->callbacks.value(row->callbacks.user,value,sizeof(value));
+        const auto press=[&]{row->callbacks.on_activate(row->callbacks.user);};
+        press(); if(opens!=1 || menu::status!="Could not open the browser") std::exit(116);
+        works=true; press(); press();
+        if(opens!=2 || opened!=L"https://discord.gg/uyMfgJn3vf" || std::string(value)!="discord.gg/uyMfgJn3vf" ||
+            menu::status!="Opening the Discord invite in your browser") std::exit(117);
+        menu::configure_links(nullptr); menu::status="Hazır";
+    }
     // Speedometer, its place and the trip computer: named values, kept through a save.
     menu::settings_section=0;menu::selected=9;
     if(menu::api()->setting_number("speedometer")!=0 || menu::api()->setting_number("trip_computer")!=1) std::exit(111);

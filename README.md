@@ -4,6 +4,8 @@ An in-game trainer for GTA VI with Turkish and English menus, customizable keybo
 
 **Made for GTA VI version 1.0.2.1 (Xbox Series build). Other game versions are not supported.**
 
+**[Join our Discord server](https://discord.gg/uyMfgJn3vf)** for new releases, help, bug reports and suggestions.
+
 ## Compatibility
 
 The trainer runs on Windows x64 and uses memory addresses specific to game version 1.0.2.1 (Xbox Series build, `6AF783D4`). To check your version, open `appxmanifest.xml` in the game folder and look for `Version="1.0.2.1"` on the `Identity` line.

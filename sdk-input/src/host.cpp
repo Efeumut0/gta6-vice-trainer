@@ -1503,6 +1503,20 @@ DWORD WINAPI start(LPVOID) {
     updater.configure(sdk_directory(),host_module);
     updater.set_automatic(menu::auto_updates_enabled);
     menu::configure_updates(TRAINER_VERSION,[]{updater.start(true);});
+    // Handed to Explorer, so the browser belongs to the user's desktop and not to the game.
+    menu::configure_links([](const wchar_t* address) {
+        wchar_t windows[MAX_PATH]{};
+        const UINT length = GetWindowsDirectoryW(windows, MAX_PATH);
+        if (!length || length >= MAX_PATH) return false;
+        const std::wstring explorer = std::wstring(windows) + L"\\explorer.exe";
+        std::wstring command = L"\"" + explorer + L"\" \"" + address + L"\"";
+        STARTUPINFOW startup{sizeof(startup)};
+        PROCESS_INFORMATION process{};
+        if (!CreateProcessW(explorer.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) return false;
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return true;
+    });
     key_hook::start();
     load_mods();
     if (char name[64]; crash_report::take_last(name, sizeof(name))) {

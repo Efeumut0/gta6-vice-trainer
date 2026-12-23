@@ -41,6 +41,7 @@ void remove_owner(void* owner);
 void frame(const victory_mod_frame* frame);
 void notify(victory_menu_tone tone, const char* text);
 void configure_updates(const char* installed_version, void (*request)());
+void configure_links(bool (*opener)(const wchar_t* address));
 void show_update(const update_feed::Event& event, bool manual);
 // Bytes of the update ZIP on disk so far, of total (0 when the size is not known yet).
 void update_download(uint64_t received, uint64_t total);
