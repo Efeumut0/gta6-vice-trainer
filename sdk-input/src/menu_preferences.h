@@ -59,7 +59,7 @@ inline bool allowed(unsigned encoded) {
     const unsigned key = base_key(encoded);
     if (encoded & PadMask) return !modifiers(encoded) && pad_key(key) && pad_key(pad_held(encoded)) && pad_held(encoded) != key;
     return (key==VK_MBUTTON || key==VK_XBUTTON1 || key==VK_XBUTTON2 || (key>=VK_BACK && key<255)) &&
-        key!=VK_ESCAPE && key!=VK_BACK && key!=VK_F9 &&
+        key!=VK_ESCAPE && key!=VK_BACK &&
         key!=VK_LSHIFT && key!=VK_RSHIFT && key!=VK_LCONTROL && key!=VK_RCONTROL &&
         key!=VK_LMENU && key!=VK_RMENU;
 }

@@ -296,7 +296,6 @@
 {"%s kuşanıldı","Equipped %s."},
 {"%s: verme isteği işlendi, kuşanma doğrulanamadı","%s: request processed, but equipping could not be confirmed."},
 {"Henüz araç modeli yok. Oyunun park halinde bir araç yerleştirmesini bekle","No vehicle models yet. Wait for the game to place a parked vehicle."},
-{"Kancalı mod için oyunu yeniden başlat","Restart the game to replace this mod"},
 {"Aranma modu değiştirilemedi","Could not change the wanted mode."},
 {"Işınlanma yarıda kaldı. Geri dönüş konumu kaydedildi","Teleport was interrupted. The return position was saved."},
 {"Araç çağırma sonucu doğrulanamadı","Could not verify the vehicle spawn result."},

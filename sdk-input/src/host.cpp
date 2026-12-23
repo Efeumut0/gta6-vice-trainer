@@ -75,8 +75,6 @@ struct LoadedMod {
     const victory_mod_descriptor* descriptor = nullptr;
     bool enabled = true;
     std::filesystem::path path;
-    std::filesystem::path image_copy;
-    std::filesystem::file_time_type write_time{};
     std::vector<void*> hooks;
 };
 
@@ -407,15 +405,6 @@ std::vector<std::filesystem::path> mod_paths() {
     return paths;
 }
 
-bool safe_on_unload(void(VICTORY_MOD_CALL* callback)()) {
-    __try {
-        callback();
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
 void disable_mod(LoadedMod& mod) noexcept {
     mod.enabled = false;
     // A disabled detour can still be returning on another thread. Leave its
@@ -427,11 +416,7 @@ void disable_mod(LoadedMod& mod) noexcept {
     }
 }
 
-void release_mod_image(const LoadedMod& mod) {
-    if (FreeLibrary(mod.module) && !mod.image_copy.empty())
-        DeleteFileW(mod.image_copy.c_str());
-}
-
+// Versions before 0.18.2 could replace a mod while the game ran and may have left copies behind.
 constexpr std::wstring_view reload_prefix = L".trainer-reload-";
 
 void clean_reload_images() {
@@ -451,26 +436,14 @@ void clean_reload_images() {
     }
 }
 
-bool load_mod(const std::filesystem::path& path, LoadedMod* out, bool replacement = false) {
+bool load_mod(const std::filesystem::path& path, LoadedMod* out) {
     LoadedMod mod;
     mod.path = path;
-    std::error_code error;
-    mod.write_time = std::filesystem::last_write_time(path, error);
-    if (error) return false;
-    if (replacement) {
-        static unsigned generation = 0; // The loader and reloader are serialized.
-        const std::wstring copy = std::wstring(reload_prefix) + std::to_wstring(GetCurrentProcessId()) +
-            L"-" + std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(++generation) + L".tmp";
-        mod.image_copy = path.parent_path() / copy;
-        if (!CopyFileW(path.c_str(), mod.image_copy.c_str(), TRUE)) return false;
-    }
-    const auto& image = replacement ? mod.image_copy : path;
     HMODULE module = LoadLibraryExW(
-        image.c_str(),
+        path.c_str(),
         nullptr,
         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!module) {
-        if (replacement) DeleteFileW(image.c_str());
         sdk_log(VICTORY_MOD_LOG_ERROR, ("Could not load mod: " + path.filename().string()).c_str());
         return false;
     }
@@ -479,7 +452,7 @@ bool load_mod(const std::filesystem::path& path, LoadedMod* out, bool replacemen
     const victory_mod_descriptor* descriptor = query ? safe_query(query) : nullptr;
     if (!descriptor) {
         sdk_log(VICTORY_MOD_LOG_ERROR, ("Invalid mod ABI: " + path.filename().string()).c_str());
-        release_mod_image(mod);
+        FreeLibrary(module);
         return false;
     }
 
@@ -518,60 +491,12 @@ void load_mods() {
     }
 }
 
-// F9 validates and initializes an independent image before retiring the old
-// one. SDK detours have no cross-thread quiescence contract, so hooked mods
-// update on game restart. Runs with overlay_mutex held.
-void reload_changed_mods() {
-    sdk_log(VICTORY_MOD_LOG_INFO, "Hot reload requested");
-    size_t reloaded = 0;
-    for (auto& mod : mods) {
-        std::error_code error;
-        const auto now = std::filesystem::last_write_time(mod.path, error);
-        if (error || now == mod.write_time) {
-            continue;
-        }
-        mod.write_time = now;
-        if (!mod.hooks.empty()) {
-            menu::notify(VICTORY_MENU_INFO, "Kancalı mod için oyunu yeniden başlat");
-            sdk_log(VICTORY_MOD_LOG_INFO, ("Restart required to replace hooked mod: " + mod.path.filename().string()).c_str());
-            continue;
-        }
-        LoadedMod fresh;
-        if (!load_mod(mod.path, &fresh, true) || !fresh.enabled) {
-            sdk_log(VICTORY_MOD_LOG_ERROR, ("Hot reload rejected: " + mod.path.filename().string()).c_str());
-            continue;
-        }
-        const bool retired = mod.enabled && mod.descriptor->on_unload && safe_on_unload(mod.descriptor->on_unload);
-        menu::remove_owner(mod.module);
-        if (retired) release_mod_image(mod);
-        else sdk_log(VICTORY_MOD_LOG_WARNING, ("Previous mod image retained: " + mod.path.filename().string()).c_str());
-        mod = std::move(fresh);
-        ++reloaded;
-    }
-    for (const auto& path : mod_paths()) {
-        const bool known = std::ranges::any_of(mods, [&](const LoadedMod& m) { return m.path == path; });
-        LoadedMod mod;
-        if (!known && load_mod(path, &mod)) {
-            mods.push_back(std::move(mod));
-            ++reloaded;
-        }
-    }
-    sdk_log(VICTORY_MOD_LOG_INFO, ("Hot reload done: " + std::to_string(reloaded) + " mod(s) (re)loaded").c_str());
-    if (reloaded == 0) {
-        menu::notify(VICTORY_MENU_INFO, "Yuklenecek yeni mod yok");
-    }
-}
-
 int VICTORY_MOD_CALL frame_key_pressed(uint32_t virtual_key);
 
 // One frame for everything that draws or reads keys: the game bindings, each mod's on_frame, then
 // the menu. Runs with overlay_mutex held.
 void run_frame(const victory_mod_frame& frame) {
     game::frame(frame.delta_seconds);
-    static const bool larp = GetModuleHandleW(L"larp.exe") != nullptr;
-    if (frame_key_pressed(VK_F9) && (!larp || current_keys[VK_CONTROL])) {
-        reload_changed_mods();
-    }
     for (auto& mod : mods) {
         if (!mod.enabled || !mod.descriptor || !mod.descriptor->on_frame) {
             continue;

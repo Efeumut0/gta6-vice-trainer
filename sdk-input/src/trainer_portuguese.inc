@@ -331,7 +331,6 @@
 {"%s kuşanıldı","%s equipada"},
 {"%s: verme isteği işlendi, kuşanma doğrulanamadı","%s: pedido processado, mas não foi possível confirmar que foi equipada"},
 {"Henüz araç modeli yok. Oyunun park halinde bir araç yerleştirmesini bekle","Ainda não há modelos. Espere o jogo colocar um veículo estacionado"},
-{"Kancalı mod için oyunu yeniden başlat","Reinicie o jogo para trocar este mod"},
 {"Aranma modu değiştirilemedi","Não foi possível mudar o modo de procurado"},
 {"Işınlanma yarıda kaldı. Geri dönüş konumu kaydedildi","Teleporte interrompido. A posição de retorno foi salva"},
 {"Araç çağırma sonucu doğrulanamadı","Não foi possível confirmar a criação do veículo"},

@@ -30,7 +30,7 @@ target_compile_options(cheat_menu_mod PRIVATE /W4 /EHsc /utf-8) # vehicle_names.
 set_target_properties(cheat_menu_mod PROPERTIES OUTPUT_NAME "GTA6ViceTrainer")
 
 # Same settings as the SDK: each build installs the mod into the folder the SDK host loads mods
-# from, also while the game runs (press F9 in game to hot reload).
+# from. Restart the game to load it.
 file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}" gta6_local_app_data)
 set(GTA6_MOD_SDK_DEPLOY_DIR "${gta6_local_app_data}/darner/mods" CACHE PATH "Darner's mods folder")
 option(GTA6_MOD_SDK_DEPLOY "Install the mod into GTA6_MOD_SDK_DEPLOY_DIR/gta6-mod-sdk after each build" ON)

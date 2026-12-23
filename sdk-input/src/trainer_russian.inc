@@ -331,7 +331,6 @@
 {"%s kuşanıldı","В руках: %s"},
 {"%s: verme isteği işlendi, kuşanma doğrulanamadı","%s: запрос выполнен, но экипировка не подтверждена"},
 {"Henüz araç modeli yok. Oyunun park halinde bir araç yerleştirmesini bekle","Моделей пока нет. Подождите, пока игра поставит припаркованную машину"},
-{"Kancalı mod için oyunu yeniden başlat","Перезапустите игру, чтобы заменить этот мод"},
 {"Aranma modu değiştirilemedi","Не удалось изменить режим розыска"},
 {"Işınlanma yarıda kaldı. Geri dönüş konumu kaydedildi","Телепорт прерван. Место возврата сохранено"},
 {"Araç çağırma sonucu doğrulanamadı","Не удалось подтвердить вызов машины"},

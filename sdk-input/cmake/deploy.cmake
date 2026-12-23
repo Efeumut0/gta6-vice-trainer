@@ -3,7 +3,7 @@
 #
 # A DLL the game has loaded cannot be overwritten, but it can be renamed: the installed one is
 # moved aside to <name>.dll.old (Darner and the SDK host only load *.dll), then the new one is
-# copied in. Press F9 in game to hot reload a mod; a new host takes effect at the next start.
+# copied in. A new build takes effect at the next start.
 cmake_minimum_required(VERSION 3.24)
 
 if(NOT SRC OR NOT DST)
