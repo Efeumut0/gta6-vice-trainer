@@ -1,5 +1,5 @@
 // Shows the game's own Discord application (Grand Theft Auto VI) with "Modded" as the details
-// line, linked to the trainer's repository, while the "Discord durumu" setting is on. Talks to the local Discord client over its IPC
+// line, linked to the trainer's repository, and a button to our Discord server, while the "Discord durumu" setting is on. Talks to the local Discord client over its IPC
 // pipe; nothing goes to the network from here. When Discord is not running it retries quietly.
 #include "discord_presence.h"
 
@@ -25,6 +25,8 @@ using namespace std::chrono_literals;
 constexpr const char* client_id = "1445160676522856458"; // Grand Theft Auto VI
 constexpr const char* large_image =
     "https://cdn.discordapp.com/app-icons/1445160676522856458/251322eb2a778edc62ecce8d791e3701.png?size=512";
+// This invite gives the "From Status" role, which tells who came from here.
+constexpr const char* server_invite = "https://discord.gg/ECBTDU4kgv";
 constexpr uint32_t max_frame = 64 * 1024;
 
 enum : uint32_t { OpHandshake = 0, OpFrame = 1, OpClose = 2, OpPing = 3, OpPong = 4 };
@@ -144,8 +146,8 @@ bool set_activity(Pipe& pipe, bool show, unsigned nonce, bool quiet = false) {
     char payload[768];
     if (show) {
         std::snprintf(payload, sizeof(payload),
-            R"({"cmd":"SET_ACTIVITY","args":{"pid":%lu,"activity":{"details":"Modded","details_url":"https://github.com/Efeumut0/gta6-vice-trainer","assets":{"large_image":"%s"}}},"nonce":"%u"})",
-            GetCurrentProcessId(), large_image, nonce);
+            R"({"cmd":"SET_ACTIVITY","args":{"pid":%lu,"activity":{"details":"Modded","details_url":"https://github.com/Efeumut0/gta6-vice-trainer","assets":{"large_image":"%s"},"buttons":[{"label":"Vice Trainer Discord Server","url":"%s"}]}},"nonce":"%u"})",
+            GetCurrentProcessId(), large_image, server_invite, nonce);
     } else {
         std::snprintf(payload, sizeof(payload),
             R"({"cmd":"SET_ACTIVITY","args":{"pid":%lu,"activity":null},"nonce":"%u"})",

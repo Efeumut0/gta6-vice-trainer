@@ -1313,7 +1313,7 @@ void VICTORY_MOD_CALL api_add_settings(const int* current_page,int settings_page
     add("Dışarı tıklayınca kapat","close_on_outside","Menü dışına tıklandığında trainer penceresini kapatır.");
     add("Sol alt bilgi yazısı","version_display","Menü kapalıyken sol alttaki mod menüsü ve sürüm yazısının görünümünü seçer.");
     add("Spam koruması","spam_protection","Kapalıyken ışınlanma beklemesini ve aynı özelliğin art arda spamlama engelini kaldırır.");
-    add("Discord durumu","discord_presence","Discord profilinde Grand Theft Auto VI ve Modded yazısını gösterir.");
+    add("Discord durumu","discord_presence","Discord profilinde Grand Theft Auto VI ve Modded yazısını, altında da sunucumuzun butonunu gösterir.");
     add("No clip hızı","noclip_speed","No clip uçuş hızı. Shift basılıyken üç katına çıkar; açıkken fare tekerleğiyle de değişir.");
     add("Free cam hızı","freecam_speed","Free cam hareket hızı. Shift basılıyken üç katına çıkar; açıkken fare tekerleğiyle de değişir.");
     for(const auto& choice : choices) add(choice.label,choice.id,choice.description);
