@@ -1,5 +1,6 @@
 #include "menu.cpp"
 #include "external_draw.h"
+#include <array>
 #include <cstdlib>
 namespace host {
 static std::vector<std::string> trace_lines;
@@ -476,9 +477,24 @@ static void preferences_interactions() {
     tick();
     capture_updates=false;
     if(displayed("Downloading update") || !displayed("Update downloaded") ||
-       !displayed("Update installed · v0.14.1 → v0.14.2") || !displayed("Trainer menu  |  Installed v0.14.2  |  Our Discord server is open, join from Settings") ||
+       !displayed("Update installed · v0.14.1 → v0.14.2") || !displayed("Trainer menu  |  Installed v0.14.2") || !displayed("Our Discord server is open, join from Settings") ||
        displayed("Trainer menu  |  v0.14.1 → v0.14.2"))
         std::exit(36);
+    // The Discord note is on its blue in every language, and stays on the screen on a narrow one too.
+    for(const float at : {300.0f, 5000.0f})
+        for(int language=0;language<4;++language) {
+            const auto before=menu::preferences.language;
+            menu::preferences.language=static_cast<decltype(menu::preferences.language)>(language);
+            static std::vector<std::array<float,5>> boxes; static std::array<float,3> note; static uint32_t blue, white; boxes.clear();
+            victory_mod_frame f{}; f.width=1280; f.height=720; f.delta_seconds=.1f; f.measure_text=measure;
+            f.draw_rect=[](float x,float y,float wide,float high,uint32_t color){boxes.push_back({x,y,wide,high,0});blue=color;};
+            f.draw_text=[](float x,float y,float size,uint32_t color,const char* s){float wide;measure(size,s,&wide,nullptr);note={x,y,wide};white=color;};
+            menu::draw_server_note(&f,at);
+            if(boxes.size()!=2 || blue!=0x5865F2FF || white!=0xFFFFFFFF) std::exit(163);
+            for(const auto& box:boxes) if(box[0]<0 || box[0]+box[2]>1280 || box[1]+box[3]>720) std::exit(164);
+            if(note[0]<boxes[1][0] || note[0]+note[2]>boxes[1][0]+boxes[1][2] || (at>1280)!=(note[1]<660)) std::exit(165);
+            menu::preferences.language=before;
+        }
     menu::set_game_loaded(true);
     update_text.clear();
     capture_updates=true;

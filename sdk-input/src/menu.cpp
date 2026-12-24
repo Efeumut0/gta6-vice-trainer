@@ -635,6 +635,20 @@ void draw_notices(const victory_mod_frame* frame) {
     std::erase_if(notices, [](const Notice& notice) { return notice.left <= 0.0f; });
 }
 
+// White on Discord's blue, with an edge that slowly glows. Next to the menu hint, or above it on a narrow screen.
+void draw_server_note(const victory_mod_frame* frame, float x) {
+    static float glow=0.0f;
+    glow=std::fmod(glow+frame->delta_seconds,1.6f);
+    const char* text=translate("Discord sunucumuz açıldı, Ayarlar'dan katıl");
+    const float width=text_width(frame,18.0f,text)+24.0f;
+    float y=static_cast<float>(frame->height)-40.0f;
+    if(x+width+2.0f>static_cast<float>(frame->width)) { x=24.0f; y-=40.0f; }
+    const float strength=0.5f-0.5f*std::cos(glow/1.6f*6.2831853f);
+    frame->draw_rect(x-2.0f,y-2.0f,width+4.0f,34.0f,0xFFD54F00u|static_cast<uint32_t>(70.0f+185.0f*strength));
+    frame->draw_rect(x,y,width,30.0f,0x5865F2FF);
+    draw_text(frame,x+12.0f,y+4.0f,18.0f,0xFFFFFFFF,text);
+}
+
 struct Row {
     size_t item = 0;
     char value[256]{};
@@ -1654,8 +1668,8 @@ void frame(const victory_mod_frame* frame) {
             const bool show_version=!installed_version.empty() &&
                 (preferences.version_display==VersionDisplay::Always || !game_loaded);
             if(show_version) shortcut+="  |  "+std::string(translate("Kurulu"))+" v"+installed_version;
-            if(!game_loaded) shortcut+="  |  "+std::string(translate("Discord sunucumuz açıldı, Ayarlar'dan katıl"));
             draw_text(frame, 24.0f, static_cast<float>(frame->height) - 36.0f, 18.0f, 0xA7B0C0FF, shortcut.c_str());
+            if(!game_loaded) draw_server_note(frame, 24.0f+text_width(frame, 18.0f, shortcut.c_str())+20.0f);
         }
         return;
     }

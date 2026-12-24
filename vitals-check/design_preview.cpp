@@ -124,6 +124,21 @@ int main(){
                 save(("work/menu-winter-"+std::to_string(i)+".bmp").c_str(),small,shot.data(),w,h);
             }
         }
+        // The line at the bottom left while the game loads: each language, the glow at its weakest and strongest.
+        {
+            constexpr int w=1000,h=60;std::vector<uint32_t> shots;
+            for(int i=0;i<8;++i){
+                menu::preferences.language=static_cast<decltype(menu::preferences.language)>(i/2);
+                external_commands.clear();f.delta_seconds=.8f;
+                const std::string hint="F5  "+std::string(menu::translate("Mod menüsü"))+"  |  "+menu::translate("Kurulu")+" v0.18.2";
+                menu::draw_text(&f,24,1044,18,0xA7B0C0FF,hint.c_str());
+                menu::draw_server_note(&f,24+menu::text_width(&f,18,hint.c_str())+20);
+                external_surface_fit(&surface,1920,1080);external_render(surface,RECT{0,0,1920,1080});
+                for(int y=1080-h;y<1080;++y)shots.insert(shots.end(),surface.pixels+size_t(y)*1920,surface.pixels+size_t(y)*1920+w);
+            }
+            BITMAPINFO hints=image;hints.bmiHeader.biWidth=w;hints.bmiHeader.biHeight=-h*8;
+            save("work/startup-line-preview.bmp",hints,shots.data(),w,h*8);
+        }
         BITMAPINFO film=image;film.bmiHeader.biWidth=strip_w;film.bmiHeader.biHeight=-6600;
         save("work/menu-winter-strip.bmp",film,strip.data(),strip_w,6600);
         std::printf("winter theme: whole panel %.2f ms, what changed %.2f ms\n",whole/200,part/(std::max)(parts,1));
