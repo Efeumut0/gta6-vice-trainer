@@ -635,18 +635,35 @@ void draw_notices(const victory_mod_frame* frame) {
     std::erase_if(notices, [](const Notice& notice) { return notice.left <= 0.0f; });
 }
 
-// White on Discord's blue, with an edge that slowly glows. Next to the menu hint, or above it on a narrow screen.
-void draw_server_note(const victory_mod_frame* frame, float x) {
-    static float glow=0.0f;
-    glow=std::fmod(glow+frame->delta_seconds,1.6f);
-    const char* text=translate("Discord sunucumuz açıldı, Ayarlar'dan katıl");
-    const float width=text_width(frame,18.0f,text)+24.0f;
-    float y=static_cast<float>(frame->height)-40.0f;
-    if(x+width+2.0f>static_cast<float>(frame->width)) { x=24.0f; y-=40.0f; }
-    const float strength=0.5f-0.5f*std::cos(glow/1.6f*6.2831853f);
-    frame->draw_rect(x-2.0f,y-2.0f,width+4.0f,34.0f,0xFFD54F00u|static_cast<uint32_t>(70.0f+185.0f*strength));
-    frame->draw_rect(x,y,width,30.0f,0x5865F2FF);
-    draw_text(frame,x+12.0f,y+4.0f,18.0f,0xFFFFFFFF,text);
+// A small dark card above the menu hint: Discord's blue on its left edge, slowly glowing. It slides in when it first shows.
+void draw_server_note(const victory_mod_frame* frame) {
+    static float shown=0.0f;
+    shown+=frame->delta_seconds;
+    const char* title=translate("Discord sunucumuz açıldı!");
+    const char* text=translate("Ayarlar'dan katıl");
+    constexpr float height=64.0f, corner=8.0f, strip=6.0f;
+    const float width=(std::max)(text_width(frame,22.0f,title),text_width(frame,17.0f,text))+strip+16.0f+24.0f;
+    const float left=1.0f-(std::min)(shown/0.4f,1.0f);
+    const float x=24.0f-24.0f*left*left*left;
+    const float y=static_cast<float>(frame->height)-120.0f;
+    // Whole pixel rows that never overlap, so the see-through colour stays even in the rounded corners.
+    const float glow=0.5f-0.5f*std::cos(std::fmod(shown,2.4f)/2.4f*6.2831853f);
+    const auto mix=[glow](float from,float to) { return static_cast<uint32_t>(from+(to-from)*glow); };
+    const uint32_t blue=mix(0x58,0x8E)<<24 | mix(0x65,0x9C)<<16 | mix(0xF2,0xFF)<<8 | 0xFF;
+    const auto row=[&](float top,float high,float inset) {
+        const float edge=(std::max)(strip,inset);
+        if(edge>inset) frame->draw_rect(x+inset,top,edge-inset,high,blue);
+        frame->draw_rect(x+edge,top,width-edge-inset,high,0x101622EB);
+    };
+    for(float i=0.0f;i<corner;++i) {
+        const float rise=corner-i-0.5f;
+        const float inset=std::round(corner-std::sqrt(corner*corner-rise*rise));
+        row(y+i,1.0f,inset);
+        row(y+height-1.0f-i,1.0f,inset);
+    }
+    row(y+corner,height-2.0f*corner,0.0f);
+    draw_text(frame,x+strip+16.0f,y+7.0f,22.0f,0xFFFFFFFF,title);
+    draw_text(frame,x+strip+16.0f,y+35.0f,17.0f,0xA9B4FFFF,text);
 }
 
 struct Row {
@@ -1669,7 +1686,7 @@ void frame(const victory_mod_frame* frame) {
                 (preferences.version_display==VersionDisplay::Always || !game_loaded);
             if(show_version) shortcut+="  |  "+std::string(translate("Kurulu"))+" v"+installed_version;
             draw_text(frame, 24.0f, static_cast<float>(frame->height) - 36.0f, 18.0f, 0xA7B0C0FF, shortcut.c_str());
-            if(!game_loaded) draw_server_note(frame, 24.0f+text_width(frame, 18.0f, shortcut.c_str())+20.0f);
+            if(!game_loaded) draw_server_note(frame);
         }
         return;
     }

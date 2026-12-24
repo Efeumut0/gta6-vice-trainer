@@ -477,24 +477,29 @@ static void preferences_interactions() {
     tick();
     capture_updates=false;
     if(displayed("Downloading update") || !displayed("Update downloaded") ||
-       !displayed("Update installed · v0.14.1 → v0.14.2") || !displayed("Trainer menu  |  Installed v0.14.2") || !displayed("Our Discord server is open, join from Settings") ||
+       !displayed("Update installed · v0.14.1 → v0.14.2") || !displayed("Trainer menu  |  Installed v0.14.2") || !displayed("Our Discord server is open!") || !displayed("Join from Settings") ||
        displayed("Trainer menu  |  v0.14.1 → v0.14.2"))
         std::exit(36);
-    // The Discord note is on its blue in every language, and stays on the screen on a narrow one too.
-    for(const float at : {300.0f, 5000.0f})
-        for(int language=0;language<4;++language) {
-            const auto before=menu::preferences.language;
-            menu::preferences.language=static_cast<decltype(menu::preferences.language)>(language);
-            static std::vector<std::array<float,5>> boxes; static std::array<float,3> note; static uint32_t blue, white; boxes.clear();
-            victory_mod_frame f{}; f.width=1280; f.height=720; f.delta_seconds=.1f; f.measure_text=measure;
-            f.draw_rect=[](float x,float y,float wide,float high,uint32_t color){boxes.push_back({x,y,wide,high,0});blue=color;};
-            f.draw_text=[](float x,float y,float size,uint32_t color,const char* s){float wide;measure(size,s,&wide,nullptr);note={x,y,wide};white=color;};
-            menu::draw_server_note(&f,at);
-            if(boxes.size()!=2 || blue!=0x5865F2FF || white!=0xFFFFFFFF) std::exit(163);
-            for(const auto& box:boxes) if(box[0]<0 || box[0]+box[2]>1280 || box[1]+box[3]>720) std::exit(164);
-            if(note[0]<boxes[1][0] || note[0]+note[2]>boxes[1][0]+boxes[1][2] || (at>1280)!=(note[1]<660)) std::exit(165);
-            menu::preferences.language=before;
+    // The Discord card holds both of its lines, above the menu hint, in every language.
+    for(int language=0;language<4;++language) {
+        const auto before=menu::preferences.language;
+        menu::preferences.language=static_cast<decltype(menu::preferences.language)>(language);
+        static std::vector<std::array<float,4>> boxes, lines; boxes.clear(); lines.clear();
+        victory_mod_frame f{}; f.width=1280; f.height=720; f.delta_seconds=1.0f; f.measure_text=measure;
+        f.draw_rect=[](float x,float y,float wide,float high,uint32_t){boxes.push_back({x,y,x+wide,y+high});};
+        f.draw_text=[](float x,float y,float size,uint32_t,const char* s){float wide;measure(size,s,&wide,nullptr);lines.push_back({x,y,x+wide,y+size});};
+        menu::draw_server_note(&f);
+        float area=0,right=0,top=720,bottom=0;
+        for(size_t i=0;i<boxes.size();++i) {
+            const auto& a=boxes[i];
+            if(a[0]<24 || a[2]>1280 || a[3]>680 || a[2]<=a[0]) std::exit(163);
+            for(size_t k=0;k<i;++k) if(a[0]<boxes[k][2] && boxes[k][0]<a[2] && a[1]<boxes[k][3] && boxes[k][1]<a[3]) std::exit(164);
+            area+=(a[2]-a[0])*(a[3]-a[1]); right=(std::max)(right,a[2]); top=(std::min)(top,a[1]); bottom=(std::max)(bottom,a[3]);
         }
+        if(area<(right-24)*(bottom-top)*0.98f || lines.size()!=2 || lines[0][3]>lines[1][1]) std::exit(165);
+        for(const auto& line:lines) if(line[0]<30 || line[2]>right || line[1]<top || line[3]>bottom) std::exit(166);
+        menu::preferences.language=before;
+    }
     menu::set_game_loaded(true);
     update_text.clear();
     capture_updates=true;
