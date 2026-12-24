@@ -56,6 +56,7 @@
 {"Discord durumu","Status do Discord"},
 {"Discord profilinde Grand Theft Auto VI ve Modded yazısını, altında da sunucumuzun butonunu gösterir.","Mostra Grand Theft Auto VI com \"Modded\" no seu perfil do Discord e um botão para o nosso servidor."},
 {"Discord sunucusu","Servidor do Discord"},
+{"Discord sunucumuz açıldı, Ayarlar'dan katıl","Nosso servidor do Discord está aberto, entre pelas Configurações"},
 {"Sunucumuzun davetini tarayıcıda açar. Hataları ve önerilerini orada yazabilirsin.","Abre o convite do nosso servidor no navegador. Lá você pode relatar erros e dar sugestões."},
 {"Discord daveti tarayıcıda açılıyor","Abrindo o convite do Discord no navegador"},
 {"Tarayıcı açılamadı","Não foi possível abrir o navegador"},

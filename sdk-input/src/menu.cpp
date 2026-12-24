@@ -1654,6 +1654,7 @@ void frame(const victory_mod_frame* frame) {
             const bool show_version=!installed_version.empty() &&
                 (preferences.version_display==VersionDisplay::Always || !game_loaded);
             if(show_version) shortcut+="  |  "+std::string(translate("Kurulu"))+" v"+installed_version;
+            if(!game_loaded) shortcut+="  |  "+std::string(translate("Discord sunucumuz açıldı, Ayarlar'dan katıl"));
             draw_text(frame, 24.0f, static_cast<float>(frame->height) - 36.0f, 18.0f, 0xA7B0C0FF, shortcut.c_str());
         }
         return;

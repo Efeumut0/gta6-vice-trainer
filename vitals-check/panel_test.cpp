@@ -476,7 +476,7 @@ static void preferences_interactions() {
     tick();
     capture_updates=false;
     if(displayed("Downloading update") || !displayed("Update downloaded") ||
-       !displayed("Update installed · v0.14.1 → v0.14.2") || !displayed("Trainer menu  |  Installed v0.14.2") ||
+       !displayed("Update installed · v0.14.1 → v0.14.2") || !displayed("Trainer menu  |  Installed v0.14.2  |  Our Discord server is open, join from Settings") ||
        displayed("Trainer menu  |  v0.14.1 → v0.14.2"))
         std::exit(36);
     menu::set_game_loaded(true);
@@ -484,7 +484,7 @@ static void preferences_interactions() {
     capture_updates=true;
     tick();
     capture_updates=false;
-    if(displayed("Trainer menu") || displayed("Installed v0.14.2")) std::exit(41);
+    if(displayed("Trainer menu") || displayed("Installed v0.14.2") || displayed("Discord server is open")) std::exit(41);
     tick('P');
     menu::settings_section=0;menu::selected=4;
     tick(VK_RIGHT); // HideVersionAfterLoad
@@ -493,7 +493,7 @@ static void preferences_interactions() {
     capture_updates=true;
     tick();
     capture_updates=false;
-    if(!displayed("Trainer menu") || displayed("Installed v0.14.2")) std::exit(45);
+    if(!displayed("Trainer menu") || displayed("Installed v0.14.2") || displayed("Discord server is open")) std::exit(45);
     tick('P');
     menu::settings_section=0;menu::selected=4;
     tick(VK_RIGHT); // Always
@@ -502,7 +502,7 @@ static void preferences_interactions() {
     capture_updates=true;
     tick();
     capture_updates=false;
-    if(!displayed("Trainer menu  |  Installed v0.14.2")) std::exit(42);
+    if(!displayed("Trainer menu  |  Installed v0.14.2") || displayed("Discord server is open")) std::exit(42);
     tick('P');
     menu::pointer_input(1270,710,true,0);
     tick();
